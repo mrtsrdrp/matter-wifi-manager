@@ -55,6 +55,29 @@ def inventory(nodes):
     return devices
 
 
+def fabric_label(attrs):
+    """Only show the fabric used by this Matter Server for this node."""
+    index = attrs.get("0/62/5")
+    if type(index) is not int or not 1 <= index <= 254:
+        return None
+    for row in attrs.get("0/62/1") or []:
+        if isinstance(row, dict) and row.get("254", row.get("fabricIndex")) == index:
+            label = row.get("5", row.get("label"))
+            if isinstance(label, str) and label.isprintable():
+                return label.strip() or None
+    return None
+
+
+async def read_label(server, node):
+    try:
+        async with asyncio.timeout(5):
+            attrs = await server.call("read_attribute", node_id=node,
+                                      attribute_path=["0/62/5", "0/62/1"])
+            return fabric_label(attrs)
+    except (TimeoutError, Problem, TypeError, AttributeError, OSError):
+        return None
+
+
 async def details(server, node):
     nodes = await server.call("get_nodes")
     if not any(d["id"] == node and d["online"] for d in inventory(nodes)):

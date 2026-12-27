@@ -73,3 +73,11 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
         s.call = AsyncMock(return_value={})
         with self.assertRaises(wifi.Problem):
             await s.command(7, 49, "ConnectNetwork")
+
+    def test_select_current_fabric(self):
+        rows = [{"254": 2, "5": "Other"}, {"254": 4, "5": "Lab"}]
+        self.assertEqual(wifi.fabric_label({"0/62/5": 4, "0/62/1": rows}), "Lab")
+        self.assertIsNone(wifi.fabric_label({"0/62/1": rows}))
+        self.assertIsNone(wifi.fabric_label({"0/62/5": 1, "0/62/1": rows}))
+        rows[1]["5"] = " "
+        self.assertIsNone(wifi.fabric_label({"0/62/5": 4, "0/62/1": rows}))

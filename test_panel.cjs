@@ -25,12 +25,13 @@ require('./custom_components/matter_wifi_manager/frontend/panel.js');
    calls.push(d.op);
    return {servers:[{id:'one',name:'Home'},{id:'two',name:'Lab'}],
    devices:[{id:2,name:'Bulb',online:true},{id:4,name:'Light',online:true}],
-   details:{ssid:'Home',saved:1,slots:1,limit:300,supported:true},change:{committed:true}}[d.op];
+   details:{fabric:'Studio',ssid:'Home',saved:1,slots:1,limit:300,supported:true},change:{committed:true}}[d.op];
  }};
  await p.systems();
  el('system').value='two';await el('system').onchange();
  el('device').value='4';await el('device').onchange();
  await el('refresh').onclick();
+ assert.equal(el('system').selectedOptions[0].text,'Lab · two · Studio');
  assert.equal(el('ssid').textContent,'Home');
  el('target').value='IoT';el('pass').value='dummy1234';
  const review=()=>el('change').onsubmit({preventDefault(){}});

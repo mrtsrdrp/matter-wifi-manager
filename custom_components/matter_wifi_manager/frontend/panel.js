@@ -134,6 +134,7 @@ class MatterWifiManager extends HTMLElement {
     el('system').replaceChildren(); el('device').replaceChildren();
     const list=await this.api('servers');
     list.forEach((s,i)=>el('system').add(new Option(s.name+(list.length>1?' · '+s.id.slice(-6):''),s.id,false,s.id===last)));
+    this.systemNames = new Map(Array.from(el('system').options, o => [o.value, o.text]));
     if (!list.length) return 'No loaded Matter systems found.';
     return this.devices();
   }
@@ -148,7 +149,11 @@ class MatterWifiManager extends HTMLElement {
   }
   async read() {
     this.reset();
-    const el=this.el, d=this.info=await this.api('details');
+    const el=this.el, option=el('system').selectedOptions[0];
+    const title=this.systemNames.get(el('system').value);
+    option.text=title;
+    const d=this.info=await this.api('details');
+    if (d.fabric && d.fabric !== title) option.text=title+' · '+d.fabric;
     el('ssid').textContent=d.ssid || 'No connected SSID reported';
     el('badge').textContent=d.ssid?'Connected':'Unknown';
     const grid=this.shadowRoot.querySelector('dl');
