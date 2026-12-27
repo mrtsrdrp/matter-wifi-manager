@@ -1,0 +1,33 @@
+name: Check commit privacy
+on:
+  push:
+    branches: [dev, main]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check raw author and committer fields without logging personal details
+        run: |
+          python3 - <<'PY'
+          import subprocess, re
+          def git(*args):
+              return subprocess.check_output(['git', *args])
+          commits = git('rev-list', '--all').splitlines()
+          print('Commits checked', len(commits))
+          for role, fmt in [('author','%an%x00%ae'), ('committer','%cn%x00%ce')]:
+              names, emails = [], []
+              for sha in commits:
+                  name, email = git('show','-s','--format='+fmt,sha).rstrip(b'\n').split(b'\0')
+                  if name.lower() not in (b'mrtsrdrp', b'github', b'github-actions[bot]', b'chatgpt', b'openai', b'codex'):
+                      names.append(sha[:8].decode())
+                  if not re.fullmatch(rb'(?:[0-9]+\+)?(?:mrtsrdrp|github-actions\[bot\])@users\.noreply\.github\.com|noreply@github\.com',email.lower()):
+                      emails.append(sha[:8].decode())
+              print(role, 'names for review', len(names), *names)
+              print(role, 'emails for review', len(emails), *emails)
+          PY
