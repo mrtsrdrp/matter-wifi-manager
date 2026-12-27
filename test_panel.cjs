@@ -1,0 +1,49 @@
+// Run the real panel's handlers against a minimal DOM and simulated HA responses.
+const assert = require('node:assert/strict');
+const elements = {};
+class Element {
+  constructor(){this.value='';this.options=[];}
+  add(o){this.options.push(o);if(this.options.length===1||o.selected)this.value=String(o.value);}
+  get selectedOptions(){return this.options.filter(o=>String(o.value)===this.value);}
+  replaceChildren(){this.options=[];this.value='';}
+  reset(){el('pass').value='';el('target').value='';}
+  append(){}
+  scrollIntoView(){}
+  focus(){}
+  showModal(){this.open=true;}
+  close(){this.open=false;}
+}
+const el=id=>elements[id]??=new Element();
+global.document={createElement:()=>({content:{cloneNode(){}},append(){}})};
+global.customElements={get(){},define(k,c){global.Panel=c;}};
+global.HTMLElement=class{attachShadow(){return this.shadowRoot={getElementById:el,querySelector:el,append(){}};}};
+global.Option=class{constructor(text,value,d,selected){Object.assign(this,{text,value,selected});}};
+require('./custom_components/matter_wifi_manager/frontend/panel.js');
+(async()=>{
+ const p=new Panel(), calls=[];
+ p.ha={callApi:async(method,url,d)=>{
+   calls.push(d.op);
+   return {servers:[{id:'one',name:'Home'},{id:'two',name:'Lab'}],
+   devices:[{id:2,name:'Bulb',online:true},{id:4,name:'Light',online:true}],
+   details:{ssid:'Home',saved:1,slots:1,limit:300,supported:true},change:{committed:true}}[d.op];
+ }};
+ await p.systems();
+ el('system').value='two';await el('system').onchange();
+ el('device').value='4';await el('device').onchange();
+ await el('refresh').onclick();
+ assert.equal(el('ssid').textContent,'Home');
+ el('target').value='IoT';el('pass').value='dummy1234';
+ const review=()=>el('change').onsubmit({preventDefault(){}});
+ review();
+ assert(el('apply').disabled);
+ assert(!el('reviewText').textContent.includes('dummy1234'));
+ assert(el('reviewText').textContent.includes('Node 4'));
+ assert(el('reviewText').textContent.includes('Lab'));
+ el('cancel').onclick();
+ assert(!calls.includes('change'));
+ review();el('ack').checked=true;el('ack').onchange();
+ el('apply').onclick();await new Promise(r=>setImmediate(r));
+ assert.equal(calls.filter(o=>o==='change').length,1);
+ assert.equal(el('pass').value,'');
+ console.log('Panel handler checks passed');
+})().catch(err=>{console.error(err);process.exitCode=1;});

@@ -1,0 +1,171 @@
+const template = document.createElement('template');
+template.innerHTML = `
+<style>
+:host{display:block;color:var(--primary-text-color);background:var(--primary-background-color);height:100%;overflow:auto;--accent:var(--primary-color,#039be5);--line:var(--divider-color,#8884)}
+*{box-sizing:border-box}header{display:flex;gap:14px;align-items:center;padding:10px 18px;border-bottom:1px solid var(--line);font-size:19px;background:var(--card-background-color)}
+main{max-width:980px;margin:32px auto;padding:0 18px 56px}
+section,dialog{background:var(--card-background-color);color:inherit;border:1px solid var(--line);border-radius:18px;padding:24px;margin-bottom:16px}
+.row,.title{display:flex;align-items:center;gap:16px}.row>*{flex:1;min-width:0}.title{justify-content:space-between;flex-wrap:wrap}
+h2{font-size:19px;margin:0;font-weight:550}h3{margin:0 0 10px;font-size:16px}p,small,dt{color:var(--secondary-text-color);line-height:1.55}small{display:block;margin-top:8px}
+label{display:block;font-weight:500;font-size:14px;margin:12px 0}
+input,select,button{font:inherit;color:inherit;border:1px solid var(--line);border-radius:10px;padding:12px;background:var(--card-background-color);cursor:pointer}
+input:not([type=checkbox]),select{display:block;width:100%;margin-top:7px;min-height:48px}input{cursor:text}input[type=checkbox]{accent-color:var(--accent);cursor:pointer}
+button{color:var(--accent);font-weight:550}button:disabled,fieldset:disabled{opacity:.55;cursor:default}
+.primary{color:var(--text-primary-color,white);background:var(--accent);border:0}#menu{border:0;padding:7px;color:inherit}
+dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin:18px 0 0}dd{font-size:17px;margin:4px 0;overflow-wrap:anywhere;white-space:pre-wrap}dt{font-size:13px}
+#ssid{font-size:24px;overflow-wrap:anywhere;white-space:pre-wrap;margin:8px 0}
+fieldset{border:0;padding:0;margin:0;min-width:0}
+#notice:not(:empty),.warning{padding:14px;border-radius:10px;background:color-mix(in srgb,var(--accent) 10%,transparent);margin:14px 0;line-height:1.5}
+.warning{background:color-mix(in srgb,#ffa000 14%,transparent)}
+#badge{font-size:13px;background:var(--secondary-background-color);padding:6px 12px;border-radius:18px}
+dialog{max-width:min(440px,92vw);margin:auto;background:var(--card-background-color,#222)}dialog::backdrop{background:#0009}
+#reviewText{white-space:pre-wrap;overflow-wrap:anywhere;color:inherit}
+@media(max-width:620px){main{margin:16px auto;padding:0 10px 32px}.row{display:block}section{padding:17px}dl{grid-template-columns:1fr 1fr}.row button{width:100%;margin:5px 0}}
+</style>
+<header><button id="menu" aria-label="Toggle sidebar"><ha-icon icon="mdi:menu"></ha-icon></button>Matter WiFi Manager</header>
+<main>
+<div id="notice" role="status" aria-live="polite"></div>
+<fieldset id="controls">
+<section>
+<div class="title"><h2>Choose a device</h2><button id="reload">Reload systems</button></div>
+<div class="row"><label>Matter system<select id="system"></select></label>
+<label>Wi-Fi device<select id="device"></select></label></div>
+</section>
+<section id="live" hidden>
+<div class="title"><h2>Current Wi-Fi</h2><button id="refresh">Refresh details</button></div>
+<div id="ssid"></div><span id="badge"></span>
+<dl></dl><small id="stamp"></small>
+</section>
+<section id="edit" hidden>
+<h2>Change Wi-Fi</h2>
+<p id="unavailable" hidden></p>
+<form id="change" autocomplete="off">
+<div class="row"><label>New network name (SSID)<input id="target" required maxlength="32" autocapitalize="off" spellcheck="false"></label>
+<label>Wi-Fi password<input id="pass" type="password" autocomplete="new-password" minlength="8" maxlength="63" required></label></div>
+<small>Use a different SSID and an 8–63 character printable ASCII passphrase. Use HTTPS and a trusted Matter Server. Keep both networks available.</small>
+<hr style="border:0;border-top:1px solid var(--line);margin:22px 0">
+<h3>Fail-safe</h3>
+<label>Recovery window<select id="seconds"></select></label>
+<p id="risk" class="warning"></p>
+<small>Live verification is required. If it fails, the manager leaves the change uncommitted. Recovery depends on device firmware.</small>
+<p><button class="primary" type="submit">Review change</button></p>
+</form>
+</section>
+</fieldset>
+<dialog><h2>Confirm Wi-Fi change</h2><p id="reviewText"></p>
+<div class="warning">Experimental. The device may go offline. Keep it powered and within reach. Do not restart Home Assistant during the change.</div>
+<label><input id="ack" type="checkbox"> I can access the device if recovery fails.</label>
+<div class="row"><button id="cancel">Cancel</button><button id="apply" class="primary" disabled>Change Wi-Fi</button></div>
+</dialog>
+</main>`;
+
+class MatterWifiManager extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({mode:'open'}).append(template.content.cloneNode(true));
+    const el = this.el = id => this.shadowRoot.getElementById(id);
+    const dialog = this.shadowRoot.querySelector('dialog');
+    el('menu').onclick = () => this.dispatchEvent(new CustomEvent('hass-toggle-menu',{bubbles:true,composed:true}));
+    el('reload').onclick = () => this.run(() => this.systems());
+    el('system').onchange = () => this.run(() => this.devices());
+    el('device').onchange = el('refresh').onclick = () => this.run(() => this.read());
+    el('change').onsubmit = e => {
+      e.preventDefault();
+      const ssid = el('target').value;
+      if (new TextEncoder().encode(ssid).length > 32 || ssid === this.info.ssid || !/^[ -~]{8,63}$/.test(el('pass').value)) {
+        el('notice').textContent = 'Enter a different SSID of up to 32 bytes and a valid passphrase.';
+        el('target').focus();
+        return;
+      }
+      el('reviewText').textContent = [el('system').selectedOptions[0].text,el('device').selectedOptions[0].text,
+        '',JSON.stringify(this.info.ssid)+' → '+JSON.stringify(ssid),el('seconds').selectedOptions[0].text,el('risk').textContent].join('\n');
+      el('ack').checked = false;
+      el('apply').disabled = true;
+      dialog.showModal();
+    };
+    el('ack').onchange = () => el('apply').disabled = !el('ack').checked;
+    el('cancel').onclick = () => dialog.close();
+    el('apply').onclick = () => {
+      if (!el('ack').checked || this.busy) return;
+      dialog.close();
+      el('notice').scrollIntoView({block:'start'});
+      this.run(async () => {
+        const payload = {ssid:el('target').value,password:el('pass').value,seconds:Number(el('seconds').value),
+          previous:this.info.ssid,slots:this.info.slots,confirmed:true};
+        el('pass').value = '';
+        el('edit').hidden = el('live').hidden = true;
+        await this.api('change',payload);
+        await this.read();
+        return 'Change committed. Check current Wi-Fi below.';
+      },'Changing Wi-Fi and verifying the new connection… Keep this page open.');
+    };
+  }
+  disconnectedCallback(){this.el('pass').value='';}
+  set hass(value) {
+    this.ha = value;
+    if (!this.started) {
+      this.started = true;
+      this.run(() => this.systems());
+    }
+  }
+  async run(fn, message='Reading Matter data…') {
+    if (this.busy) return;
+    const el=this.el;
+    this.busy=el('controls').disabled=true;
+    el('notice').textContent=message;
+    try { el('notice').textContent=await fn() || ''; }
+    catch (e) { el('notice').textContent=e.safe || 'Request interrupted. Reload systems and check live status before retrying.'; }
+    finally { this.busy=el('controls').disabled=false; }
+  }
+  async api(op,extra={}) {
+    const r=await this.ha.callApi('POST','matter_wifi_manager/query',
+      {op,server:this.el('system').value,node:Number(this.el('device').value),...extra});
+    if (r.error) throw {safe:r.error};
+    return r;
+  }
+  reset() {
+    this.el('change').reset();
+    this.el('live').hidden=this.el('edit').hidden=true;
+    this.info=null;
+  }
+  async systems() {
+    this.reset();
+    const el=this.el, last=el('system').value;
+    el('system').replaceChildren(); el('device').replaceChildren();
+    const list=await this.api('servers');
+    list.forEach((s,i)=>el('system').add(new Option(s.name+(list.length>1?' · '+s.id.slice(-6):''),s.id,false,s.id===last)));
+    if (!list.length) return 'No loaded Matter systems found.';
+    return this.devices();
+  }
+  async devices() {
+    this.reset();
+    const select=this.el('device'), last=select.value;
+    select.replaceChildren();
+    const list=await this.api('devices');
+    list.forEach(d=>select.add(new Option(d.name+' · Node '+d.id+(d.online?'':' · Offline'),d.id,false,String(d.id)===last)));
+    if (!list.length) return 'No Matter Wi-Fi devices found on this system.';
+    return this.read();
+  }
+  async read() {
+    this.reset();
+    const el=this.el, d=this.info=await this.api('details');
+    el('ssid').textContent=d.ssid || 'No connected SSID reported';
+    el('badge').textContent=d.ssid?'Connected':'Unknown';
+    const grid=this.shadowRoot.querySelector('dl');
+    grid.replaceChildren();
+    for (const [label,val] of [['Access point',d.bssid],['Channel',d.channel],['Signal',d.signal==null?null:d.signal+' dBm'],
+      ['Node',el('device').value],['Saved networks',d.saved+' / '+d.slots],['Last network status',d.status===0?'Success':d.status]]) {
+      const box=document.createElement('div'), term=document.createElement('dt'), value=document.createElement('dd');
+      term.textContent=label; value.textContent=val??'Unavailable'; box.append(term,value); grid.append(box);
+    }
+    el('stamp').textContent='Read at '+new Date().toLocaleTimeString();
+    el('live').hidden=el('edit').hidden=false;
+    el('change').hidden=!d.supported;
+    el('unavailable').hidden=d.supported;
+    el('unavailable').textContent='Read-only. Requires Matter Server schema 11, one connected network, supported commands and at least 90 seconds of fail-safe time.';
+    el('seconds').replaceChildren();
+    for (const n of [90,120,180,240,300].filter(n=>n<=d.limit)) el('seconds').add(new Option(n+' seconds',n,n===180,n===180));
+    el('risk').textContent=d.slots===1?'One network slot. The existing network must be removed before the new one can be added.':'A spare slot is available. The current network stays saved.';
+  }
+}
+if (!customElements.get('matter-wifi-manager')) customElements.define('matter-wifi-manager',MatterWifiManager);

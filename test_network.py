@@ -1,0 +1,75 @@
+"""Simulated Matter responses, without importing Home Assistant."""
+import importlib
+import sys
+import types
+import unittest
+from unittest.mock import AsyncMock, patch
+
+pkg = types.ModuleType("sim")
+pkg.__path__ = ["custom_components/matter_wifi_manager"]
+sys.modules["sim"] = pkg
+wifi = importlib.import_module("sim.network")
+
+
+class NetworkTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.server = AsyncMock()
+        self.form = dict(previous="old", ssid="new", password="dummy-test",
+                         slots=1, seconds=180, confirmed=True)
+        self.node = dict(node_id=7, available=True, attributes={
+            "0/49/65532": 1, "0/49/0": 1, "0/48/1": {"1": 900},
+            "0/48/65529": [0, 4], "0/49/65529": [2, 4, 6]})
+        self.old = {"0/49/1": [{"0": wifi.encode("old"), "1": True}]}
+        self.new = {"0/49/1": [{"0": wifi.encode("new"), "1": True}], "0/49/5": 0}
+        self.server.call.side_effect = [[self.node], self.old, self.new]
+
+    def names(self):
+        return [c.args[2] for c in self.server.command.await_args_list]
+
+    async def test_one_slot(self):
+        await wifi.migrate(self.server, 7, self.form)
+        self.assertEqual(self.names(), ["ArmFailSafe", "RemoveNetwork",
+            "AddOrUpdateWiFiNetwork", "ConnectNetwork", "CommissioningComplete"])
+
+    async def test_spare_slot(self):
+        self.node["attributes"]["0/49/0"] = self.form["slots"] = 2
+        await wifi.migrate(self.server, 7, self.form)
+        self.assertNotIn("RemoveNetwork", self.names())
+
+    async def test_refuse_stale_or_invalid(self):
+        for change in (dict(previous="other"), dict(confirmed=False), dict(seconds=301),
+                       dict(password="bad"), dict(ssid="old"), dict(slots=2)):
+            self.server.call.side_effect = [[self.node], self.old]
+            with self.assertRaises(wifi.Problem):
+                await wifi.migrate(self.server, 7, self.form | change)
+        self.server.command.assert_not_called()
+
+    async def test_unverified(self):
+        self.server.call.side_effect = [[self.node], self.old, self.old]
+        with patch.object(wifi.asyncio, "sleep", side_effect=TimeoutError):
+            with self.assertRaises(wifi.Problem):
+                await wifi.migrate(self.server, 7, self.form)
+        self.assertNotIn("CommissioningComplete", self.names())
+
+    async def test_rejected_arm(self):
+        self.server.command.side_effect = wifi.Problem("rejected")
+        with self.assertRaises(wifi.Problem):
+            await wifi.migrate(self.server, 7, self.form)
+        self.assertEqual(self.names(), ["ArmFailSafe"])
+
+    async def test_timeout_commit(self):
+        self.server.command.side_effect = [None]*4 + [TimeoutError()]
+        with self.assertRaisesRegex(wifi.Problem, "unknown"):
+            await wifi.migrate(self.server, 7, self.form)
+
+    async def test_offline(self):
+        self.node["available"] = False
+        with self.assertRaises(wifi.Problem):
+            await wifi.migrate(self.server, 7, self.form)
+        self.server.command.assert_not_called()
+
+    async def test_wrong_response(self):
+        s = wifi.Server(AsyncMock())
+        s.call = AsyncMock(return_value={})
+        with self.assertRaises(wifi.Problem):
+            await s.command(7, 49, "ConnectNetwork")

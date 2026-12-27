@@ -1,13 +1,19 @@
 # Matter WiFi Manager
 
-0.1.0 development preview for Home Assistant. Read-only device diagnostics. No Wi-Fi migration yet.
+Version 0.2.0 is a development build. The sidebar panel and migration code have not yet been verified on live hardware. Use an isolated test instance before deploying. The original Configure dialog remains available for a quick read-only check.
 
-For a test installation copy custom_components/matter_wifi_manager under the HA config directory's custom_components folder and restart Home Assistant. Add Matter WiFi Manager via Settings → Devices & services, select the existing Matter integration, then choose Configure to run a fresh check. Reopen to refresh. Remove the entry to stop using it.
+## Using the sidebar
 
-Requires a Matter config entry with a url field and a compatible Matter Server WebSocket API. Uses the existing controller. No hardcoded addresses or Docker access. Only root endpoint Wi-Fi nodes identified by the cached feature map are included. Offline nodes are skipped for live reads. Unknown means the connected SSID could not be determined. Special characters may appear as Unicode codes. A timeout can truncate results.
+Install the matter_wifi_manager folder under custom_components, restart HA and add Matter WiFi Manager once if needed. Open **Matter WiFi** as an administrator. Choose a loaded Matter system, then a Wi-Fi node. Refresh reads the current network from the device. Available diagnostics depend on the node. Only native root Wi-Fi endpoints are listed.
 
-The report displays network names. Redact screenshots before sharing. No password input or persistent SSID history. No network scans, changes, or pairing operations.
+Change Wi-Fi accepts a different SSID and an 8–63 character printable ASCII passphrase. Choose the recovery window, review the system, node and target SSID, then explicitly confirm. Cancel before applying to leave the device alone. No scanning or same-SSID password rotation in this version.
 
-## Release checklist
+## Before testing writes
 
-Run HACS validation and hassfest. Test configuration and live reads on HA OS and Container before publishing. Offline tests cover the protocol adapter only.
+Use HTTPS and a trusted Matter Server connection. Credentials travel through HA and Matter Server. Avoid debug request logs and untrusted networks. The integration does not save credentials in config entries. Keep both networks powered, with Matter connectivity to the controller, and stay near the device. Use a noncritical test device.
+
+Writes target schema 11 with one saved connected network and supported commissioning commands. A single-slot device must remove its previous network during the fail-safe. Devices with spare capacity keep the previous entry. The manager commits only after a live read confirms the new SSID and success status. Do not retry after an interruption until the recovery window has expired and the actual connection has been checked. Firmware recovery is not assured.
+
+## Tests
+
+Run check_ha.py inside a network-isolated HA container with this repository mounted read-only. The Python suite simulates Matter operations. test_panel.cjs checks handlers against a minimal simulated DOM. Browser rendering and real-device commissioning require separate testing.
