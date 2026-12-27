@@ -132,3 +132,24 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
             row = wifi.scan_row({"ssid": value, "rssi": 127})
             self.assertIsNone(row["ssid"])
             self.assertIsNone(row["signal"])
+
+    def test_trusted_lan(self):
+        policy = importlib.import_module("sim.transport").transport_policy
+        peer, host = "192.168.1.8", "192.168.1.5"
+        request = types.SimpleNamespace(secure=False, headers={}, remote=peer, host=host+":8123",
+            transport=types.SimpleNamespace(get_extra_info=lambda key: (peer if key=="peername" else host, 8123)))
+        data = {"url":"ws://192.168.1.5:5580/ws"}
+        self.assertEqual(policy(request, data, False), (False, False))
+        self.assertEqual(policy(request, data, True), (True, True))
+        for value in ("example.org", "203.0.113.1", "169.254.1.1", "172.32.0.1"):
+            self.assertFalse(policy(request, {"url":"ws://"+value}, True)[0])
+        request.headers = {"X-Forwarded-For":"192.168.1.1"}
+        self.assertFalse(policy(request, data, True)[0])
+        request.headers = {}
+        request.host = "external.example"
+        self.assertFalse(policy(request, data, True)[0])
+        request.host = host
+        peer = request.remote = "203.0.113.100"
+        self.assertFalse(policy(request, data, True)[0])
+        request.secure = True
+        self.assertEqual(policy(request, {"url":"wss://server.example/ws"}, False), (True, False))

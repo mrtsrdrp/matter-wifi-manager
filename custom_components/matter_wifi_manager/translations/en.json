@@ -20,12 +20,14 @@
         "description": "Open **Matter WiFi** in the left sidebar to select a device, check its connection or change networks.\n\n[Open Matter WiFi Manager](/matter-wifi-manager)\n\nThese settings apply to this Matter system. Refresh the panel after saving.",
         "data": {
           "read_only": "Read-only mode",
+          "trusted_lan": "Trusted LAN mode",
           "seconds": "Default recovery window",
           "mask": "Hide SSIDs in history (stored locally in clear text)",
           "days": "History retention"
         },
         "data_description": {
           "read_only": "Allow diagnostics and block new Wi-Fi changes.",
+          "trusted_lan": "Allow direct private IP access over HTTP and private IP Matter Server WS. Passwords can travel unencrypted. Use only on a network you trust.",
           "seconds": "The panel limits this default to the time supported by each device."
         }
       }

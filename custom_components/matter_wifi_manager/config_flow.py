@@ -39,6 +39,7 @@ class Preferences(config_entries.OptionsFlow):
             return self.async_create_entry(title="", data={**options, **user_input})
         return self.async_show_form(step_id="init", data_schema=vol.Schema({
             vol.Required("read_only", default=options.get("read_only", True)): bool,
+            vol.Required("trusted_lan", default=options.get("trusted_lan", False)): bool,
             vol.Required("mask", default=options.get("mask", True)): bool,
             vol.Required("days", default=str(options.get("days", 30))): vol.In({
                 str(n): f"{n} days" for n in (7, 30, 90)

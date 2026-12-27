@@ -1,40 +1,30 @@
 # Matter WiFi Manager
 
-Version 0.4.2 is a development build. The sidebar panel and migration code have not yet been verified on live hardware. Use an isolated test instance before deploying. Use the integration cogwheel to set the default recovery window or disable the default read-only mode for that system. Open Matter WiFi in the sidebar for devices and live readings. Refresh the panel after changing settings. Systems without a manager entry are read-only.
+I bought a Matter bulb, paired it, then realised it had joined the wrong Wi-Fi. I wanted to move it to my IoT network without setting it up all over again. That’s how this little Home Assistant project started.
 
-## Using the sidebar
+Open **Matter WiFi** in the sidebar to see which network your device is on. You can also ask the bulb itself to scan the room. That’s handy when your phone has great reception but the bulb is tucked away in a corner.
 
-Install the matter_wifi_manager folder under custom_components, restart HA and add Matter WiFi Manager once if needed. Open **Matter WiFi** as an administrator. Choose a loaded Matter system, then a Wi-Fi node. The selected system shows its integration title plus the current fabric label reported by the selected device, when available. Open system settings jumps to the selected Home Assistant Matter entry in a new tab. The entry title and the device-reported fabric label are separate names. After editing a title in Home Assistant, use Reload systems. Refresh reads the current network from the device. Available diagnostics depend on the node. Only native root Wi-Fi endpoints are listed.
+Pick a result to fill in the network name. Nothing changes until you enter the password, review the details and confirm.
 
-Change Wi-Fi accepts a different SSID and an 8–63 character printable ASCII passphrase. Choose the recovery window, review the system, node and target SSID, then explicitly confirm. Cancel before applying to leave the device alone. Same-SSID password rotation is unavailable.
+## Install it
 
-## Finding a network
+You’ll need admin access to Home Assistant and a Wi-Fi device already paired with its **Matter** integration. Thread devices don’t use Wi-Fi.
 
-In Nearby Wi-Fi select **Scan nearby Wi-Fi**. The selected Matter device scans from its own position. Click a result in Home Assistant to fill only the SSID. Your password field stays unchanged. Check it before reviewing the change. You can also type a name directly.
+1. Open [GitHub Releases](https://github.com/mrtsrdrp/matter-wifi-manager/releases) and download the latest release ZIP. If you’re using the source ZIP, unzip it and open the folder inside.
+2. Copy the entire `custom_components/matter_wifi_manager` folder into your Home Assistant configuration folder under `custom_components`. You should end up with `config/custom_components/matter_wifi_manager/manifest.json`.
+3. Restart Home Assistant. Go to **Settings → Devices & services → Add integration** and search for **Matter WiFi Manager**.
+4. Choose your Matter system and open **Matter WiFi** in the sidebar.
 
-Choose a single scan or a 5, 10 or 20 second survey. Stop waits for the current request. A slow device can exceed the requested interval. Repeat scans accumulate until you clear results, refresh details, switch devices or leave the panel. Each BSSID has its own row showing band, channel, latest signal, sightings and minimum, mean and maximum RSSI in dBm. Less negative readings indicate stronger reception. One sample cannot show stability. Unknown radios are shown for one round only. Choosing a row does not lock the device to a radio.
+## Before you switch networks
 
-Administrators can scan in read-only mode on schema 11 devices advertising ScanNetworks outside recovery. Credential submission retains separate transport and write checks. The integration sends no password or commissioning changes for a scan. If firmware rejects standalone scans, use manual entry. Nearby results stay out of migration history.
+Read-only mode is on by default. You can scan and look around first. To make changes, open the integration’s gear menu, turn off **Read-only mode**, save and refresh the panel.
 
-## Before testing writes
+Use HTTPS if you can. If you open Home Assistant directly by private IP over HTTP, you can opt into **Trusted LAN mode** in the same menu. Your password can travel unencrypted, so only use it on a network you trust.
 
-Writes require HTTPS to HA (including correctly configured trusted proxies) and a trusted Matter Server connection. Use WSS for remote servers. Plain WS is allowed only on numeric loopback addresses or the managed core-matter-server host with use_addon enabled. Redirected sessions cannot write. Other connections remain diagnostic only. Credentials travel through HA and Matter Server. Avoid debug request logs and untrusted networks. The integration does not save credentials in config entries. Keep both networks powered, with Matter connectivity to the controller, and stay near the device. Use a noncritical test device.
+**Start with something you can reach.** Keep both networks running. During testing I had to power-cycle my bulb after a failed switch. Some devices may need a reset and pairing again.
 
-Writes target schema 11 with one active network and supported commissioning commands. A single-slot device must remove its previous network during the fail-safe. Devices with spare capacity keep the previous entry. When multiple slots are full, choose an existing saved SSID and confirm replacing its credentials. No unrelated saved entry is evicted. The manager commits only after a live read confirms the new SSID and success status. Do not retry after an interruption until the recovery window has expired and the actual connection has been checked. Firmware recovery is not assured.
+## Who made it?
 
-## Tests
+I built this with ChatGPT. I tried things on a real MOES bulb, shared the results, and decided what needed changing. ChatGPT helped write the code, tests and docs. There’s no AI service involved when you use the integration.
 
-Run check_ha.py inside a network-isolated HA container with this repository mounted read-only. The Python suite simulates Matter operations. test_panel.cjs checks handlers against a minimal simulated DOM. Browser rendering and real-device commissioning require separate testing.
-
-## Wi-Fi change history (0.4.0)
-
-The admin panel offers named device filters for the active system and an All systems and devices view of the same 100 most recent confirmed attempts. Select an entry to expand its command statuses. Matching uses HA Matter entry ID and node ID. History starts after installation. No previous attempts are imported.
-
-- **Running** means HA has started processing the submitted change.
-- **Success** requires an acknowledged commit and a fresh connected target SSID read with successful networking status.
-- **Failed** indicates a failure before changes, explicit device rejection, or a later observation of the original network after the recovery window. A rejection alone does not establish recovery.
-- **Unconfirmed** covers missing evidence, a lost response or interruption. Reload device details after the recovery window to record a later connected network. A later observation cannot establish whether a power cycle was required or exactly when recovery occurred.
-
-The local HA store contains network names, system and user identifiers, timestamps, requested duration and selected command results. Protect HA backups accordingly. Passwords, command payloads and raw replies are excluded. History is capped globally. History SSIDs are hidden by default in responses, still stored locally. Set retention to 7, 30 (default) or 90 days. Cleanup runs on history reads while idle and before changes. Clear selected system history removes completed attempts from the active store only. Pending recoveries remain protected until a fresh connected read after expiry or verified success. Reconciliation only attributes observations within one hour after expiry. Interrupted commands may have unknown outcomes.
-
-Keep the device powered through the recovery window. If access remains unavailable, check other controllers and try a single normal power cycle when appropriate for the device. Factory reset is a last resort. Check manufacturer instructions first and expect to repair pairings and automations.
+[Technical guide for tinkerers](TECHNICAL.md) · [Release notes and downloads](https://github.com/mrtsrdrp/matter-wifi-manager/releases) · [Report a problem](https://github.com/mrtsrdrp/matter-wifi-manager/issues)

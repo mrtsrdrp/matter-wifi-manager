@@ -1,0 +1,24 @@
+name: Publish versioned release
+on:
+  push:
+    branches: [main]
+    paths: ['releases/*.md']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m unittest -q
+          node test_panel.cjs
+      - name: Publish release from the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -er .version custom_components/matter_wifi_manager/manifest.json)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh release create "v$version" --target "$GITHUB_SHA" --title "Matter WiFi Manager v$version" --notes-file "releases/$version.md"

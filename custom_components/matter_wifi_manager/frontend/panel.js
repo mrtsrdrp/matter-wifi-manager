@@ -83,11 +83,12 @@ dialog{max-width:min(440px,92vw);margin:auto;background:var(--card-background-co
 <section id="credentials" hidden>
 <h2>Change Wi-Fi</h2>
 <p id="unavailable" hidden></p>
+<p class="warning" id="lanWarning" hidden>Trusted LAN mode is active. Your Wi-Fi password can travel unencrypted.</p>
 <form id="change" autocomplete="off">
 <div><div class="secret"><label for="pass">Wi-Fi password</label>
 <input id="pass" type="password" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore="true" autocorrect="off" autocapitalize="off" spellcheck="false" minlength="8" maxlength="63" required>
 <button id="eye" type="button" aria-label="Hold to show Wi-Fi password" title="Hold to show Wi-Fi password"><ha-icon id="eyeIcon" icon="mdi:eye-outline"></ha-icon></button></div></div>
-<small>Use a different SSID and an 8–63 character printable ASCII passphrase. Use HTTPS and a trusted Matter Server. Keep both networks available.</small>
+<small>Use a different SSID and an 8–63 character printable ASCII passphrase. Prefer HTTPS and a trusted Matter Server. Keep both networks available.</small>
 <hr style="border:0;border-top:1px solid var(--line);margin:22px 0">
 <h3>Fail-safe</h3>
 <label>Recovery window<select id="seconds"></select></label>
@@ -174,7 +175,7 @@ class MatterWifiManager extends HTMLElement {
         el('notice').textContent='All slots are full. Enter a saved network name.';return;
       }
       el('reviewText').textContent = [el('system').selectedOptions[0].text,el('device').selectedOptions[0].text,
-        '',JSON.stringify(this.info.ssid)+' → '+JSON.stringify(ssid),el('seconds').selectedOptions[0].text,this.replaceSaved?'Replace the saved password for this network.':el('risk').textContent].join('\n');
+        '',JSON.stringify(this.info.ssid)+' → '+JSON.stringify(ssid),el('seconds').selectedOptions[0].text,this.info.lan?'Trusted LAN mode. Your password can travel unencrypted.':'',this.replaceSaved?'Replace the saved password for this network.':el('risk').textContent].join('\n');
       el('ack').checked = false;
       el('apply').disabled = true;
       dialog.showModal();
@@ -187,7 +188,7 @@ class MatterWifiManager extends HTMLElement {
       if (!el('ack').checked || this.busy) return;
       dialog.close();
       const payload = {ssid:el('target').value,password:el('pass').value,seconds:Number(el('seconds').value),
-        replace_saved:this.replaceSaved,previous:this.info.ssid,slots:this.info.slots,confirmed:true};
+        lan_ack:this.info.lan===true,replace_saved:this.replaceSaved,previous:this.info.ssid,slots:this.info.slots,confirmed:true};
       el('pass').value='';
       el('trace').replaceChildren();
       el('phase').textContent='Starting verification…';
@@ -453,10 +454,13 @@ class MatterWifiManager extends HTMLElement {
     const reasons=[];
     if(d.pending)reasons.push('Recovery pending. Refresh after the timer expires.');
     if(d.read_only)reasons.push('Turn off read-only mode in Matter WiFi Manager settings to enable changes.');
-    if(globalThis.location?.protocol!=='https:')reasons.push('Open Home Assistant over HTTPS.');
-    else if(d.https===false)reasons.push('Home Assistant received HTTP. Check the trusted proxy settings.');
-    if(d.server_trusted===false)reasons.push('The Matter Server connection requires WSS, numeric loopback WS or the managed add-on.');
-    if(!d.secure && !reasons.length)reasons.push('Refresh the panel to verify the connection.');
+    el('lanWarning').hidden=!d.lan || !!d.read_only || !d.supported;
+    if(!d.lan){
+      if(globalThis.location?.protocol!=='https:')reasons.push('Open Home Assistant over HTTPS.');
+      else if(d.https===false)reasons.push('Home Assistant received HTTP. Check the trusted proxy settings.');
+      if(d.server_trusted===false)reasons.push('The Matter Server connection requires WSS, numeric loopback WS or the managed add-on.');
+      if(!d.secure)reasons.push('For direct private IP access, check Trusted LAN mode in the integration settings.');
+    }
     if(!d.supported)reasons.push('This device or Matter Server does not meet the Wi-Fi change requirements.');
     el('change').hidden=!!reasons.length;
     el('unavailable').hidden=!reasons.length;
