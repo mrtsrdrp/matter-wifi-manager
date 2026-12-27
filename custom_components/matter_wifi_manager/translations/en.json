@@ -1,0 +1,4 @@
+{
+ "config":{"step":{"user":{"title":"Select a Matter Server","data":{"server":"Matter integration"}}},"abort":{"missing":"No Matter integration with a server URL found.","already_configured":"Server already configured."}},
+ "options":{"step":{"init":{"title":"Live Wi-Fi check","description":"{report}\n\nA timeout stops the check early. Close and reopen Configure to refresh."}},"abort":{"missing":"Matter integration missing.","failed":"Could not read the Matter Server. Check connectivity and API compatibility."}}
+}
