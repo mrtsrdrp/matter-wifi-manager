@@ -5,9 +5,9 @@ class Element {
   constructor(){this.value='';this.options=[];}
   add(o){this.options.push(o);if(this.options.length===1||o.selected)this.value=String(o.value);}
   get selectedOptions(){return this.options.filter(o=>String(o.value)===this.value);}
-  replaceChildren(){this.options=[];this.value='';}
+  replaceChildren(){this.children=[];this.options=[];this.value='';}
   reset(){el('pass').value='';el('target').value='';}
-  append(){}
+  append(...args){(this.children??=[]).push(...args);}
   scrollIntoView(){}
   focus(){}
   setPointerCapture(){}
@@ -82,5 +82,31 @@ require('./custom_components/matter_wifi_manager/frontend/panel.js');
  el('scope').value='all';await p.history();
  assert.equal(auditCalls[1].scope,'all');
  assert.equal(el('events').textContent,'');
+ p.clearSurvey();
+ el('survey').hidden=false;
+ el('pass').value='unchanged';
+ const radio={ssid:' Café ',bssid:'AA',signal:-60,band:'5 GHz'};
+ const scanCalls=[];
+ p.ha.callApi=async(method,url,d)=>{
+   scanCalls.push(d);
+   return [{...radio,signal:scanCalls.length===1?-60:-40},{...radio,bssid:'BB'}];
+ };
+ await el('scan').onclick();
+ await el('scan').onclick();
+ assert.deepEqual(scanCalls,[1,2].map(()=>({op:'scan',node:4,server:'two'})));
+ assert.equal(el('radios').children.length,2);
+ const sample=[...p.samples.values()][0];
+ assert.deepEqual([sample.min,sample.sum/sample.count,sample.max],[-60,-50,-40]);
+ el('radios').children[0].onclick();
+ assert.equal(el('target').value,' Café ');
+ assert.equal(el('pass').value,'unchanged');
+ assert.equal(scanCalls.length,2);
+ let resolve;
+ p.ha.callApi=()=>new Promise(r=>resolve=r);
+ const pending=p.survey();
+ p.reset();
+ resolve([radio]);await pending;
+ assert.equal(p.samples.size,0);
+ assert.equal(el('radios').children.length,0);
  console.log('Panel handler checks passed');
 })().catch(err=>{console.error(err);process.exitCode=1;});

@@ -139,7 +139,7 @@ async def details(server, node):
                      and slots >= 1 and limit >= 90
                      and {0, 4} <= set(attrs.get("0/48/65529") or [])
                      and {2, 4, 6} <= set(attrs.get("0/49/65529") or []))
-    return dict(ssid=ssid, bssid=bssid, channel=live.get("0/54/3"),
+    return dict(scan_supported=can_scan(attrs), ssid=ssid, bssid=bssid, channel=live.get("0/54/3"),
                 signal=live.get("0/54/4"), status=live.get("0/49/5"),
                 slots=slots, saved_ssids=saved, saved=len(nets), limit=limit, supported=supported)
 
@@ -190,3 +190,55 @@ async def migrate(server, node, data):
         if committing:
             raise Problem("Commit outcome unknown. Check the live network before retrying.") from None
         raise Problem("Change unconfirmed. Wait for the fail-safe to expire, then verify the network. Recovery may require physical access.") from None
+
+
+def can_scan(attrs):
+    return 0 in (attrs.get("0/49/65529") or [])
+
+
+def scan_row(item):
+    """Only expose display fields. Preserve exact UTF-8 bytes for selection."""
+    if not isinstance(item, dict):
+        return None
+
+    def field(name, tag):
+        return item.get(name, item.get(str(tag)))
+
+    def octets(name, tag):
+        try:
+            return base64.b64decode(field(name, tag), validate=True)
+        except (ValueError, TypeError):
+            return b""
+
+    raw = octets("ssid", 1)
+    radio = octets("bssid", 2)
+    try:
+        name = raw.decode() if 0 < len(raw) <= 32 else None
+    except UnicodeDecodeError:
+        name = None
+    if name and any(c in name for c in "\r\n\0"):
+        name = None
+    band, channel, signal = field("wiFiBand", 4), field("channel", 3), field("rssi", 5)
+    bands = ("2.4 GHz", "3.65 GHz", "5 GHz", "6 GHz", "60 GHz", "1 GHz")
+    return dict(ssid=name, bssid=radio.hex(":").upper() if len(radio) == 6 else None,
+                band=bands[band] if type(band) is int and 0 <= band < len(bands) else None,
+                channel=channel if type(channel) is int and 0 < channel <= 65535 else None,
+                signal=signal if type(signal) is int and -127 <= signal <= 0 else None)
+
+
+async def scan(server, node):
+    nodes = await server.call("get_nodes")
+    if not any(d["id"] == node and d["online"] for d in inventory(nodes)):
+        raise Problem("Select an online Wi-Fi device.")
+    if not can_scan(next(n["attributes"] for n in nodes if n["node_id"] == node)):
+        raise Problem("Scan unavailable. Enter the SSID manually.")
+    reply = await server.call("device_command", node_id=node, endpoint_id=0,
+                              cluster_id=49, command_name="ScanNetworks", payload={})
+    if not isinstance(reply, dict) or reply.get("networkingStatus", reply.get("0")) != 0:
+        raise Problem("Device declined the scan. Enter the SSID manually.")
+    items = reply.get("wiFiScanResults", reply.get("wifiScanResults", reply.get("2")))
+    if items is None:
+        return []
+    if not isinstance(items, list):
+        raise Problem("Unexpected scan reply.")
+    return [row for item in items if (row := scan_row(item))]

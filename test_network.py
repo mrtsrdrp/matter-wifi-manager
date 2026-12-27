@@ -102,3 +102,33 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(trusted(dict(url=url)))
         for url in ("ws://127.0.0.1/ws", "ws://[::1]/ws", "wss://example.org/ws", "ws://core-matter-server/ws"):
             self.assertTrue(trusted(dict(url=url, use_addon=True)))
+
+    async def test_device_scan(self):
+        self.node["attributes"]["0/49/65529"].append(0)
+        reply = {"networkingStatus": 0, "wiFiScanResults": [
+            {"ssid": wifi.encode(" Café "), "bssid": "ABEiM0RV", "channel": 1,
+             "wiFiBand": 0, "rssi": -48, "extra": "ignore"},
+            {"1": wifi.encode(" Café "), "2": "ABEiM0RW", "3": 36, "4": 2, "5": -72}]}
+        self.server.call.side_effect = [[self.node], reply]
+        rows = await wifi.scan(self.server, 7)
+        self.assertEqual(rows[0], dict(ssid=" Café ", bssid="00:11:22:33:44:55",
+                                       channel=1, band="2.4 GHz", signal=-48))
+        self.assertEqual(rows[1]["band"], "5 GHz")
+        self.assertEqual(self.server.call.await_count, 2)
+        self.server.call.assert_awaited_with("device_command", node_id=7, endpoint_id=0,
+                                             cluster_id=49, command_name="ScanNetworks", payload={})
+
+    async def test_scan_rejection(self):
+        with self.assertRaises(wifi.Problem):
+            await wifi.scan(self.server, 7)
+        self.assertEqual(self.server.call.await_count, 1)
+        self.node["attributes"]["0/49/65529"].append(0)
+        self.server.call.side_effect = [[self.node], {"networkingStatus": 2}]
+        with self.assertRaises(wifi.Problem):
+            await wifi.scan(self.server, 7)
+
+    def test_bad_scan_data(self):
+        for value in ("", "/w==", "!", wifi.encode("bad\nname")):
+            row = wifi.scan_row({"ssid": value, "rssi": 127})
+            self.assertIsNone(row["ssid"])
+            self.assertIsNone(row["signal"])

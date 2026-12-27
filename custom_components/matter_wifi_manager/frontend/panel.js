@@ -38,6 +38,11 @@ dialog{max-width:min(440px,92vw);margin:auto;background:var(--card-background-co
 .events pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;font-size:13px}
 #progress{width:min(560px,92vw);max-width:92vw}
 @media(max-width:600px){#progress{width:100%;height:100%;max-width:100%;max-height:100%;border-radius:0}}
+#radios{max-height:320px;overflow:auto}
+#radios button{display:block;width:100%;text-align:left;margin:6px 0;overflow-wrap:anywhere}
+#radios strong{white-space:pre-wrap;unicode-bidi:isolate}
+#radios button:hover{border-color:var(--accent)}
+#survey{margin-top:16px}
 </style>
 <header><button id="menu" aria-label="Toggle sidebar"><ha-icon icon="mdi:menu"></ha-icon></button>Matter WiFi Manager</header>
 <main>
@@ -60,6 +65,13 @@ dialog{max-width:min(440px,92vw);margin:auto;background:var(--card-background-co
 <section id="edit" hidden>
 <h2>Change Wi-Fi</h2>
 <p id="unavailable" hidden></p>
+<div id="survey" hidden>
+<div class="title"><button id="scan">Scan nearby Wi-Fi</button>
+<label>Sampling<select id="duration"><option value="0">Single scan</option><option value="5">5 seconds</option><option value="10">10 seconds</option><option value="20">20 seconds</option></select></label>
+<button id="stop" hidden>Stop</button><button id="clearScan" hidden>Clear results</button></div>
+<small>Select a radio to fill only the network name, or type it below. The device chooses the access point.</small>
+<small id="scanStatus" role="status"></small><div id="radios"></div>
+</div>
 <form id="change" autocomplete="off">
 <div class="row"><label>New network name (SSID)<input id="target" required maxlength="32" autocapitalize="off" spellcheck="false"></label>
 <div class="secret"><label for="pass">Wi-Fi password</label>
@@ -97,6 +109,9 @@ class MatterWifiManager extends HTMLElement {
     this.attachShadow({mode:'open'}).append(template.content.cloneNode(true));
     const el = this.el = id => this.shadowRoot.getElementById(id);
     const dialog = this.shadowRoot.querySelector('dialog');
+    el('scan').onclick=()=>this.survey();
+    el('stop').onclick=()=>{this.stopping=true;el('scanStatus').textContent='Stopping after the current scan…';};
+    el('clearScan').onclick=()=>this.clearSurvey();
     el('scope').onchange=el('refreshHistory').onclick=()=>this.history();
     el('clearHistory').onclick=async()=>{
       if(this.busy || !el('system').value || !confirm('Clear completed history for '+el('system').selectedOptions[0].text+'? Pending recovery records stay.'))return;
@@ -240,6 +255,7 @@ class MatterWifiManager extends HTMLElement {
     document.addEventListener('visibilitychange',this.mask);
   }
   disconnectedCallback(){
+    this.clearSurvey();
     this.mask();
     this.el('pass').value='';
     window.removeEventListener('blur',this.mask);
@@ -262,6 +278,80 @@ class MatterWifiManager extends HTMLElement {
     catch (e) { el('notice').textContent=e.safe || 'Request interrupted. Reload systems and check live status before retrying.'; }
     finally { this.busy=el('controls').disabled=false; await this.history(); }
   }
+  clearSurvey(){
+    this.scanToken=null;
+    this.samples=new Map();
+    this.rounds=0;
+    this.el('radios').replaceChildren();
+    this.el('scanStatus').textContent='';
+    this.scanControls(false);
+  }
+  scanControls(active){
+    for(const id of ['scan','review','duration','clearScan'])this.el(id).disabled=active;
+    this.el('stop').hidden=!active;
+    this.el('clearScan').hidden=!this.rounds;
+  }
+  async survey(){
+    if(this.busy || this.scanToken || this.el('survey').hidden)return;
+    const el=this.el, token=this.scanToken={}, start=Date.now();
+    const duration=Number(el('duration').value)*1000;
+    this.stopping=false;
+    this.scanControls(true);
+    el('scanStatus').textContent='Scanning from the selected device…';
+    try{
+      do{
+        const rows=await this.api('scan');
+        if(this.scanToken!==token)return;
+        this.addSamples(rows);
+        const elapsed=Date.now()-start;
+        el('scanStatus').textContent=this.rounds+' scans total · '+(elapsed/1000).toFixed(1)+' s this run · '+
+          (rows.length?rows.length+' results in last scan':'No networks found in last scan');
+        if(this.stopping || elapsed+1000>=duration)break;
+        await new Promise(resolve=>setTimeout(resolve,1000));
+      }while(this.scanToken===token && !this.stopping && Date.now()-start<duration);
+    }catch(e){
+      if(this.scanToken===token)el('scanStatus').textContent=e.safe||'Scan failed. Enter the SSID manually.';
+    }finally{
+      if(this.scanToken===token){this.scanToken=null;this.scanControls(false);}
+    }
+  }
+  addSamples(rows){
+    this.rounds++;
+    const seen=new Set();
+    for(const [key,r] of this.samples)if(!r.bssid)this.samples.delete(key);
+    for(const [i,row] of rows.entries()){
+      const key=JSON.stringify([row.ssid,row.bssid??i,row.band]);
+      if(seen.has(key))continue;
+      seen.add(key);
+      const r=this.samples.get(key)||{count:0,sum:0,min:Infinity,max:-Infinity,hits:0};
+      Object.assign(r,row);
+      r.hits++;
+      if(Number.isFinite(r.signal)){
+        r.count++;r.sum+=r.signal;
+        r.min=Math.min(r.min,r.signal);r.max=Math.max(r.max,r.signal);
+      }
+      this.samples.set(key,r);
+    }
+    const box=this.el('radios');
+    box.replaceChildren();
+    for(const r of [...this.samples.values()].sort((a,b)=>(a.ssid||'').localeCompare(b.ssid||'') ||
+        (b.signal??-200)-(a.signal??-200))){
+      const button=document.createElement('button'), title=document.createElement('strong'), meta=document.createElement('small');
+      button.type='button';
+      button.disabled=!r.ssid;
+      title.textContent=r.ssid||'Hidden or unsupported SSID';
+      const stats=r.count?' · min / avg / max '+r.min+' / '+(r.sum/r.count).toFixed(1)+' / '+r.max+' dBm ('+r.count+' samples)':'';
+      meta.textContent=[r.band||'Unknown band','Ch '+(r.channel??'—'),r.bssid||'Unknown radio',
+        r.signal==null?'No signal reading':r.signal+' dBm',r.hits+'/'+this.rounds+' scans'].join(' · ')+stats;
+      button.append(title,meta);
+      button.onclick=()=>{
+        if(!r.ssid)return;
+        this.el('target').value=r.ssid;
+        this.el('target').focus();
+      };
+      box.append(button);
+    }
+  }
   async api(op,extra={}) {
     const r=await this.ha.callApi('POST','matter_wifi_manager/query',
       {op,server:this.el('system').value,node:Number(this.el('device').value),...extra});
@@ -269,6 +359,7 @@ class MatterWifiManager extends HTMLElement {
     return r;
   }
   reset() {
+    this.clearSurvey();
     this.mask();
     this.el('change').reset();
     this.el('live').hidden=this.el('edit').hidden=true;
@@ -325,6 +416,7 @@ class MatterWifiManager extends HTMLElement {
     const blocked=d.pending?'Recovery pending. Refresh after the timer expires. If the device remains offline, a power cycle may be needed.':
       (!d.secure || globalThis.location?.protocol!=='https:')?'Changes require HTTPS and WSS, loopback WS or the managed Matter add-on.':'';
     el('change').hidden=!!blocked || !!d.read_only || !d.supported;
+    el('survey').hidden=el('change').hidden || !d.scan_supported;
     el('unavailable').hidden=!el('change').hidden;
     el('unavailable').textContent=blocked || (d.read_only?'Read-only mode is active. Check Matter WiFi Manager settings for this system.':'Read-only. Requires Matter Server schema 11, one connected network, supported commands and at least 90 seconds of fail-safe time.');
     el('seconds').replaceChildren();
