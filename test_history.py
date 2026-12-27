@@ -83,3 +83,50 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         for i in range(110):
             await self.history.begin(self.entry, i, "admin", self.form)
         self.assertEqual(len(self.history.rows), 100)
+
+    async def test_checkpoint_before_removal_and_restart(self):
+        snapshots = []
+        async def save(rows):
+            snapshots.append(json.loads(json.dumps(rows)))
+        self.store.async_save.side_effect = save
+        self.server.checkpoint = self.history.checkpoint
+        await self.run_change()
+        before = next(rows for rows in snapshots if rows[0]["steps"][-1]["command"] == "RemoveNetwork")
+        self.assertIn("armed", before[0])
+        self.assertNotIn("dummy-test", json.dumps(snapshots))
+        self.store.async_load.return_value = before
+        restored = log.History(self.store)
+        await restored.load()
+        self.assertEqual(restored.rows[0]["steps"][-1]["result"], "Interrupted")
+        await restored.prune(lambda _: 7, "A")
+        with self.assertRaises(wifi.Problem):
+            await restored.begin(self.entry, 7, "admin", self.form)
+        self.assertTrue(restored.pending("A", 7))
+        with patch.object(log.time, "time", return_value=before[0]["armed"]+100):
+            await restored.observe("A", 7, "old")
+        self.assertFalse(restored.pending("A", 7))
+
+    async def test_late_success(self):
+        self.responses[-1] = TimeoutError()
+        with self.assertRaises(TimeoutError):
+            await self.run_change()
+        await self.history.observe("A", 7, "new", 0)
+        self.assertEqual(self.row["outcome"], "Success")
+        self.assertFalse(self.history.pending("A", 7))
+
+    async def test_stale_observation_and_retention(self):
+        self.responses[-2] = TimeoutError()
+        with self.assertRaises(wifi.Problem):
+            await self.run_change()
+        with patch.object(log.time, "time", return_value=self.row["started"]+864000):
+            await self.history.observe("A", 7, "old", 0)
+            self.assertEqual(self.row["outcome"], "Unconfirmed")
+            await self.history.prune(lambda _: 7)
+            self.assertEqual(self.history.rows, [])
+
+    def test_mask(self):
+        visible = importlib.import_module("sim.transport").visible
+        masked = visible(self.row, True)
+        self.assertEqual(masked["previous"], "Hidden")
+        self.assertEqual(masked["target"], "Hidden")
+        self.assertEqual(self.row["target"], "new")

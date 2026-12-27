@@ -81,3 +81,24 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(wifi.fabric_label({"0/62/5": 1, "0/62/1": rows}))
         rows[1]["5"] = " "
         self.assertIsNone(wifi.fabric_label({"0/62/5": 4, "0/62/1": rows}))
+
+    async def test_full_table(self):
+        self.node["attributes"]["0/49/0"] = self.form["slots"] = 2
+        self.old["0/49/1"].insert(0, {"0": wifi.encode("other"), "1": False})
+        for name in ("new", "other"):
+            self.server.call.side_effect = [[self.node], self.old]
+            with self.assertRaises(wifi.Problem):
+                await wifi.migrate(self.server, 7, dict(self.form, ssid=name))
+            self.server.command.assert_not_called()
+        self.old["0/49/1"][0]["0"] = wifi.encode("new")
+        self.server.call.side_effect = [[self.node], self.old, self.new]
+        await wifi.migrate(self.server, 7, dict(self.form, replace_saved=True))
+        self.assertNotIn("RemoveNetwork", self.names())
+
+    def test_transport(self):
+        trusted = importlib.import_module("sim.transport").trusted
+        for url in ("ws://192.0.2.1/ws", "ws://localhost.example/ws", "ws://core-matter-server/ws",
+                    "wss://user@host/ws", "http://127.0.0.1/ws"):
+            self.assertFalse(trusted(dict(url=url)))
+        for url in ("ws://127.0.0.1/ws", "ws://[::1]/ws", "wss://example.org/ws", "ws://core-matter-server/ws"):
+            self.assertTrue(trusted(dict(url=url, use_addon=True)))

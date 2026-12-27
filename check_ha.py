@@ -14,7 +14,7 @@ async def smoke():
     print("Home Assistant", __version__)
     manifest = json.loads(Path("custom_components/matter_wifi_manager/manifest.json").read_text())
     print("Matter WiFi Manager", manifest["version"])
-    assert manifest["version"] == "0.3.0"
+    assert manifest["version"] == "0.4.0"
     assert ConfigEntryState.LOADED.value == "loaded"
     hass = MagicMock()
     hass.data = {panel.DOMAIN: {"entries":set(), "lock":asyncio.Lock(), "history":MagicMock()}}
@@ -36,7 +36,7 @@ async def smoke():
     flow = MagicMock(config_entry=entry)
     await config_flow.Preferences.async_step_init(flow)
     schema = flow.async_show_form.call_args.kwargs["data_schema"]
-    assert schema({}) == {"read_only": True, "seconds": "240"}
+    assert schema({}) == {"read_only": True, "seconds": "240", "mask": True, "days": "30"}
     print("Settings checks passed")
     print("Panel setup with mocked HA services passed")
 

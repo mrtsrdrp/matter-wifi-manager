@@ -38,7 +38,11 @@ class Preferences(config_entries.OptionsFlow):
         if user_input is not None:
             return self.async_create_entry(title="", data={**options, **user_input})
         return self.async_show_form(step_id="init", data_schema=vol.Schema({
-            vol.Required("read_only", default=options.get("read_only", False)): bool,
+            vol.Required("read_only", default=options.get("read_only", True)): bool,
+            vol.Required("mask", default=options.get("mask", True)): bool,
+            vol.Required("days", default=str(options.get("days", 30))): vol.In({
+                str(n): f"{n} days" for n in (7, 30, 90)
+            }),
             vol.Required("seconds", default=str(options.get("seconds", 180))): vol.In({
                 str(n): f"{n} s" for n in (90, 120, 180, 240, 300)
             }),

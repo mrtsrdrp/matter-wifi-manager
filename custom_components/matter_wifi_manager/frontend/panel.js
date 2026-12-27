@@ -78,6 +78,7 @@ dialog{max-width:min(440px,92vw);margin:auto;background:var(--card-background-co
 <section>
 <div class="title"><h2>Wi-Fi change history</h2><button id="refreshHistory">Refresh history</button></div>
 <label>Show<select id="scope"><option value="device">Selected device</option><option value="all">All systems and devices</option></select></label>
+<button id="clearHistory">Clear selected system history</button>
 <div id="events" class="events"></div>
 <small>Latest 100 attempts across all systems. Unconfirmed means the final network could not be verified.</small>
 </section>
@@ -97,6 +98,11 @@ class MatterWifiManager extends HTMLElement {
     const el = this.el = id => this.shadowRoot.getElementById(id);
     const dialog = this.shadowRoot.querySelector('dialog');
     el('scope').onchange=el('refreshHistory').onclick=()=>this.history();
+    el('clearHistory').onclick=async()=>{
+      if(this.busy || !el('system').value || !confirm('Clear completed history for '+el('system').selectedOptions[0].text+'? Pending recovery records stay.'))return;
+      try{await this.api('clear_history',{confirmed:true});await this.history();}
+      catch(e){el('notice').textContent=e.safe||'Could not clear history.';}
+    };
     el('dismiss').onclick=()=>el('progress').close();
     el('progress').oncancel=e=>{if(this.busy)e.preventDefault();};
     el('menu').onclick = () => this.dispatchEvent(new CustomEvent('hass-toggle-menu',{bubbles:true,composed:true}));
@@ -134,19 +140,25 @@ class MatterWifiManager extends HTMLElement {
         el('target').focus();
         return;
       }
+      this.replaceSaved=!!this.info.saved_ssids?.includes(ssid);
+      if(this.info.slots>1 && this.info.saved>=this.info.slots && !this.replaceSaved){
+        el('notice').textContent='All slots are full. Enter a saved network name.';return;
+      }
       el('reviewText').textContent = [el('system').selectedOptions[0].text,el('device').selectedOptions[0].text,
-        '',JSON.stringify(this.info.ssid)+' → '+JSON.stringify(ssid),el('seconds').selectedOptions[0].text,el('risk').textContent].join('\n');
+        '',JSON.stringify(this.info.ssid)+' → '+JSON.stringify(ssid),el('seconds').selectedOptions[0].text,this.replaceSaved?'Replace the saved password for this network.':el('risk').textContent].join('\n');
       el('ack').checked = false;
       el('apply').disabled = true;
       dialog.showModal();
     };
     el('ack').onchange = () => el('apply').disabled = !el('ack').checked;
-    el('cancel').onclick = () => dialog.close();
+    this.clearSecret=()=>{this.mask();pass.value='';};
+    dialog.oncancel=this.clearSecret;
+    el('cancel').onclick = () => {this.clearSecret();dialog.close();};
     el('apply').onclick = () => {
       if (!el('ack').checked || this.busy) return;
       dialog.close();
       const payload = {ssid:el('target').value,password:el('pass').value,seconds:Number(el('seconds').value),
-        previous:this.info.ssid,slots:this.info.slots,confirmed:true};
+        replace_saved:this.replaceSaved,previous:this.info.ssid,slots:this.info.slots,confirmed:true};
       el('pass').value='';
       el('trace').replaceChildren();
       el('phase').textContent='Starting verification…';
@@ -154,19 +166,34 @@ class MatterWifiManager extends HTMLElement {
       el('progress').showModal();
       this.run(async () => {
         let message='Change unconfirmed. Check history and refresh the device before retrying.';
+        let operation;
         const timer=setInterval(()=>this.history(true),2000);
         try {
           const result=await this.api('change',payload);
-          message=result.committed?'Success. Commit acknowledged and target network verified.':message;
+          operation=result.operation;
+          if(operation) message=operation.outcome+'. '+operation.reason;
         } catch (e) {
           message=e.safe || message;
         } finally {
           clearInterval(timer);
+          this.seq=(this.seq||0)+1;
+          el('trace').replaceChildren();
+          if(operation)this.renderRows(el('trace'),[operation],true);
           el('phase').textContent=message;
           el('dismiss').disabled=false;
           await this.history();
         }
-        try { await this.read(); } catch { message+=' Device details unavailable. Reload systems later.'; }
+        try {
+          await this.read();
+          if(operation?.pending_until){
+            const latest=(await this.api('history',{scope:'device'})).find(r=>r.id===operation.id);
+            if(latest){
+              this.renderRows(el('trace'),[latest],true);
+              message=latest.outcome+'. '+latest.reason;
+            }
+          }
+        } catch { message+=' Device details unavailable. Reload systems later.'; }
+        el('phase').textContent=message;
         return message;
       },'Changing Wi-Fi…');
     };
@@ -209,14 +236,14 @@ class MatterWifiManager extends HTMLElement {
   }
   connectedCallback(){
     window.addEventListener('blur',this.mask);
-    window.addEventListener('pagehide',this.mask);
+    window.addEventListener('pagehide',this.clearSecret);
     document.addEventListener('visibilitychange',this.mask);
   }
   disconnectedCallback(){
     this.mask();
     this.el('pass').value='';
     window.removeEventListener('blur',this.mask);
-    window.removeEventListener('pagehide',this.mask);
+    window.removeEventListener('pagehide',this.clearSecret);
     document.removeEventListener('visibilitychange',this.mask);
   }
   set hass(value) {
@@ -295,14 +322,16 @@ class MatterWifiManager extends HTMLElement {
     }
     el('stamp').textContent='Read at '+new Date().toLocaleTimeString();
     el('live').hidden=el('edit').hidden=false;
-    el('change').hidden=!!d.read_only || !d.supported;
+    const blocked=d.pending?'Recovery pending. Refresh after the timer expires. If the device remains offline, a power cycle may be needed.':
+      (!d.secure || globalThis.location?.protocol!=='https:')?'Changes require HTTPS and WSS, loopback WS or the managed Matter add-on.':'';
+    el('change').hidden=!!blocked || !!d.read_only || !d.supported;
     el('unavailable').hidden=!el('change').hidden;
-    el('unavailable').textContent=d.read_only?'Read-only mode is active. Check Matter WiFi Manager settings for this system.':'Read-only. Requires Matter Server schema 11, one connected network, supported commands and at least 90 seconds of fail-safe time.';
+    el('unavailable').textContent=blocked || (d.read_only?'Read-only mode is active. Check Matter WiFi Manager settings for this system.':'Read-only. Requires Matter Server schema 11, one connected network, supported commands and at least 90 seconds of fail-safe time.');
     el('seconds').replaceChildren();
     const windows=[90,120,180,240,300].filter(n=>n<=d.limit);
     const preferred=Math.min(d.seconds || 180,windows[windows.length-1]);
     for (const n of windows) el('seconds').add(new Option(n+' seconds',n,n===preferred,n===preferred));
-    el('risk').textContent=d.slots===1?'One network slot. The existing network must be removed before the new one can be added.':'A spare slot is available. The current network stays saved.';
+    el('risk').textContent=d.slots===1?'One network slot. The existing network must be removed before the new one can be added.':(d.saved>=d.slots?'All slots full. Update a saved network only.':'The current network stays saved.')+' Other saved networks: '+(d.saved_ssids||[]).filter(n=>n!==d.ssid).map(n=>JSON.stringify(n)).join(', ');
   }
 }
 if (!customElements.get('matter-wifi-manager')) customElements.define('matter-wifi-manager',MatterWifiManager);

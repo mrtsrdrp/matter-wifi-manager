@@ -18,7 +18,12 @@ class History:
         for row in self.rows:
             if row["outcome"] == "Running":
                 row.update(outcome="Unconfirmed", reason="Home Assistant restarted")
+                for step in row["steps"]:
+                    if step["result"] == "Pending":
+                        step["result"] = "Interrupted"
                 dirty = True
+            if row.get("armed") and row["outcome"] != "Success" and not row.get("observed") and not row.get("resolved"):
+                row.setdefault("pending_until", row["armed"] + row["seconds"])
         if dirty:
             await self.store.async_save(self.rows)
 
@@ -27,16 +32,39 @@ class History:
             return self.rows
         return [r for r in self.rows if r["server"] == system and r["node"] == node]
 
+    def pending(self, system, node):
+        return any(r.get("pending_until") for r in self.select(system, node))
+
+    async def prune(self, days, clear=None):
+        now = time.time()
+        rows = [r for r in self.rows if r.get("pending_until") or r["outcome"] == "Running"
+                or (r["server"] != clear and now - r["started"] < days(r["server"]) * 86400)]
+        if len(rows) != len(self.rows):
+            await self.store.async_save(rows)
+            self.rows = rows
+
+    async def checkpoint(self):
+        await self.store.async_save(self.rows)
+
     async def begin(self, entry, node, actor, data):
         if (data.get("confirmed") is not True or type(data.get("seconds")) is not int
                 or not all(isinstance(data.get(k), str) and len(data[k].encode()) <= 32
                            for k in ("previous", "ssid"))):
             raise Problem("Invalid change request.")
+        if self.pending(entry.entry_id, node):
+            raise Problem("Recovery pending. Refresh device details after the recovery window.")
         row = dict(id=uuid4().hex, server=entry.entry_id, system=entry.title, node=node,
                    actor=actor, previous=data["previous"], target=data["ssid"],
                    seconds=data["seconds"], started=time.time(), outcome="Running",
                    steps=[], reason="Opening Matter connection")
-        rows = [row, *self.rows[:LIMIT-1]]
+        rows = [row, *self.rows]
+        if len(rows) > LIMIT:
+            for older in reversed(self.rows):
+                if not older.get("pending_until"):
+                    rows.remove(older)
+                    break
+            else:
+                raise Problem("Resolve pending recoveries before starting another change.")
         await self.store.async_save(rows)
         self.rows = rows
         return row
@@ -48,18 +76,24 @@ class History:
         row["ended"] = time.time()
         await self.store.async_save(self.rows)
 
-    async def observe(self, system, node, ssid):
-        if not ssid:
-            return
+    async def observe(self, system, node, ssid, status=None):
         row = next(iter(self.select(system, node)), None)
-        if not row or row.get("observed") or row["outcome"] not in ("Unconfirmed", "Failed"):
+        if not ssid or not row or not row.get("pending_until"):
             return
-        if not row.get("armed") or time.time() < row["armed"] + row["seconds"]:
+        now = time.time()
+        expired = now >= row["pending_until"]
+        verified = row.get("ack") and ssid == row["target"] and status == 0
+        if not expired and not verified:
             return
-        row.update(observed=ssid, observed_at=time.time())
-        if ssid == row["previous"] and ssid != row["target"]:
-            row.update(outcome="Failed", reason="Original network observed after recovery window")
-        await self.store.async_save(self.rows)
+        if now <= row["pending_until"] + 3600:
+            row.update(observed=ssid, observed_at=now)
+            if verified:
+                row.update(outcome="Success", reason="Commit acknowledged and target SSID verified")
+            elif ssid == row["previous"] and not row.get("ack"):
+                row.update(outcome="Failed", reason="Original network observed after recovery window")
+        row.pop("pending_until")
+        row["resolved"] = True
+        await self.checkpoint()
 
 
 async def tracked_change(server, node, data, row):
@@ -80,6 +114,7 @@ async def tracked_change(server, node, data, row):
     if live.get("0/49/5") == 0 and any(
             n.get("0") == encode(row["target"]) and n.get("1") is True
             for n in live.get("0/49/1") or []):
+        row.pop("pending_until", None)
         row.update(outcome="Success", reason="Commit acknowledged and target SSID verified",
                    observed=row["target"], observed_at=time.time())
         return result

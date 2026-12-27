@@ -11,6 +11,7 @@ from homeassistant.helpers.storage import Store
 
 from . import DOMAIN
 from .history import History, tracked_change
+from .transport import trusted, visible
 from .network import Problem, Server, details, inventory, read_label
 
 PATH = "matter-wifi-manager"
@@ -21,12 +22,17 @@ def sources(hass):
             if e.data.get("url") and e.state.value == "loaded"}
 
 
-def preferences(hass, server_id):
+def options(hass, server_id):
     active = hass.data[DOMAIN]["entries"]
     for entry in hass.config_entries.async_entries(DOMAIN):
         if entry.entry_id in active and entry.data.get("server") == server_id:
-            return entry.options.get("read_only", False), int(entry.options.get("seconds", 180))
-    return True, 180
+            return entry.options
+    return {}
+
+
+def preferences(hass, server_id):
+    opts = options(hass, server_id)
+    return opts.get("read_only", True), int(opts.get("seconds", 180))
 
 
 class ManagerView(HomeAssistantView):
@@ -46,26 +52,43 @@ class ManagerView(HomeAssistantView):
             servers = sources(hass)
             op = data["op"]
             history = state["history"]
+            lock = state["lock"]
+
+            def days(key):
+                return int(options(hass, key).get("days", 30))
+
+            def display(row):
+                return visible(row, options(hass, row["server"]).get("mask", True))
+
             if op == "history":
-                if data.get("scope") == "device":
-                    return self.json(history.select(data["server"], data["node"]))
-                return self.json(history.select())
+                if not lock.locked():
+                    async with lock:
+                        await history.prune(days)
+                rows = (history.select(data["server"], data["node"])
+                        if data.get("scope") == "device" else history.select())
+                return self.json([display(r) for r in rows])
             if op == "servers":
                 return self.json([dict(id=k, name=v.title) for k, v in servers.items()])
             entry = servers.get(data.get("server"))
             if not entry:
                 raise Problem("Select a loaded Matter system.")
             read_only, seconds = preferences(hass, entry.entry_id)
+            secure = request.secure and trusted(entry.data)
+            if op == "change" and not secure:
+                raise Problem("Use HTTPS and a trusted Matter Server connection.")
             if op == "change" and read_only:
                 raise Problem("Read-only mode blocks Wi-Fi changes for this system.")
-            lock = state["lock"]
             if lock.locked():
                 raise Problem("Another operation is running. Please wait.")
             async with lock, asyncio.timeout(360):
+                if op == "clear_history" and data.get("confirmed") is True:
+                    await history.prune(days, entry.entry_id)
+                    return self.json({"cleared": True})
                 row = None
                 if op == "change":
                     if type(data.get("node")) is not int or data["node"] < 1:
                         raise Problem("Select a device.")
+                    await history.prune(days)
                     row = await history.begin(entry, data["node"], request["hass_user"].id, data)
                 try:
                     session = async_get_clientsession(hass)
@@ -80,17 +103,26 @@ class ManagerView(HomeAssistantView):
                             raise Problem("Select a device.")
                         if op == "details":
                             info = await details(server, node)
-                            await history.observe(entry.entry_id, node, info["ssid"])
+                            await history.observe(entry.entry_id, node, info["ssid"], info["status"])
+                            info.update(secure=secure, pending=history.pending(entry.entry_id, node))
                             info.update(read_only=read_only, seconds=seconds)
                             info["fabric"] = await read_label(server, node)
                             info["supported"] = info["supported"] and greeting.get("schema_version") == 11
                             return self.json(info)
                         if op == "change" and greeting.get("schema_version") == 11:
-                            return self.json(await tracked_change(server, node, data, row))
-                        raise Problem("Unsupported operation or Matter Server schema.")
+                            if ws._response.history:
+                                raise Problem("Redirected Matter connection.")
+                            server.checkpoint = history.checkpoint
+                            await tracked_change(server, node, data, row)
+                        else:
+                            raise Problem("Unsupported operation or Matter Server schema.")
+                except Exception:
+                    if row is None:
+                        raise
                 finally:
                     if row is not None:
                         await history.finish(row)
+                return self.json(dict(committed=row["outcome"] == "Success", operation=display(row)))
         except Problem as exc:
             return self.json({"error": str(exc)})
         except Exception:
@@ -114,5 +146,5 @@ async def setup_panel(hass, entry):
     if not state["entries"]:
         await async_register_panel(hass, webcomponent_name="matter-wifi-manager",
             frontend_url_path=PATH, sidebar_title="Matter WiFi", sidebar_icon="mdi:wifi-cog",
-            module_url="/matter_wifi_manager/frontend/panel.js?v=0.3.0", require_admin=True)
+            module_url="/matter_wifi_manager/frontend/panel.js?v=0.4.0", require_admin=True)
     state["entries"].add(entry.entry_id)

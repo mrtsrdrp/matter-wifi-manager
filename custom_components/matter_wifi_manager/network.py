@@ -19,6 +19,7 @@ class Server:
     def __init__(self, socket):
         self.socket = socket
         self.trace = None
+        self.checkpoint = None
 
     async def call(self, command, **args):
         token = str(next(IDS))
@@ -36,6 +37,10 @@ class Server:
         if self.trace is not None:
             self.trace["steps"].append(step)
             self.trace["reason"] = name
+            if name == "ArmFailSafe":
+                self.trace["pending_until"] = time.time() + payload["expiryLengthSeconds"] + 23
+            if self.checkpoint:
+                await self.checkpoint()
         try:
             result = await self.call("device_command", node_id=node, endpoint_id=0,
                                      cluster_id=cluster, command_name=name, payload=payload)
@@ -49,6 +54,9 @@ class Server:
                 raise Problem(name + " rejected.")
             if name == "ArmFailSafe" and self.trace is not None:
                 self.trace["armed"] = time.time()
+                self.trace["pending_until"] = self.trace["armed"] + self.trace["seconds"]
+            if name == "CommissioningComplete" and self.trace is not None:
+                self.trace["ack"] = True
         except TimeoutError:
             step["result"] = "Timeout"
             raise
@@ -60,6 +68,10 @@ class Server:
             if step["result"] == "Pending":
                 step["result"] = "Interrupted"
             step["ms"] = round((time.time() - step["started"]) * 1000)
+            if self.trace is not None and name == "ArmFailSafe" and step["result"] == "Rejected":
+                self.trace.pop("pending_until", None)
+            if self.checkpoint:
+                await self.checkpoint()
 
 
 def encode(value):
@@ -119,13 +131,17 @@ async def details(server, node):
         pass
     slots = attrs.get("0/49/0") or 0
     limit = min(300, (attrs.get("0/48/1") or {}).get("1", 0))
-    supported = bool(ssid and len(nets) == 1 and encode(ssid) == nets[0]["0"]
+    saved = [connected_ssid([{"0": n.get("0"), "1": True}]) for n in nets]
+    supported = bool(ssid and len(nets) <= slots and all(saved)
+                     and len(set(saved)) == len(nets)
+                     and all(encode(v) == n["0"] for v, n in zip(saved, nets))
+                     and sum(n.get("1") is True for n in nets) == 1
                      and slots >= 1 and limit >= 90
                      and {0, 4} <= set(attrs.get("0/48/65529") or [])
                      and {2, 4, 6} <= set(attrs.get("0/49/65529") or []))
     return dict(ssid=ssid, bssid=bssid, channel=live.get("0/54/3"),
                 signal=live.get("0/54/4"), status=live.get("0/49/5"),
-                slots=slots, saved=len(nets), limit=limit, supported=supported)
+                slots=slots, saved_ssids=saved, saved=len(nets), limit=limit, supported=supported)
 
 
 async def migrate(server, node, data):
@@ -140,6 +156,10 @@ async def migrate(server, node, data):
             or target == old or not isinstance(password, str)
             or not 8 <= len(password) <= 63 or not password.isascii() or not password.isprintable()):
         raise Problem("Check the new SSID, passphrase and fail-safe duration.")
+    if before["slots"] > 1 and before["saved"] >= before["slots"] and target not in before["saved_ssids"]:
+        raise Problem("All slots are full. Choose a saved network.")
+    if target in before["saved_ssids"] and data.get("replace_saved") is not True:
+        raise Problem("Confirm updating credentials for this saved network.")
     deadline = time.monotonic() + seconds - 12
     committing = False
     try:

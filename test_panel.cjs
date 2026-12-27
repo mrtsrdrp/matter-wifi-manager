@@ -16,6 +16,7 @@ class Element {
   close(){this.open=false;}
 }
 const el=id=>elements[id]??=new Element();
+global.location={protocol:'https:'};
 global.document={createElement:()=>({dataset:{},content:{cloneNode(){}},append(){}})};
 global.customElements={get(){},define(k,c){global.Panel=c;}};
 global.HTMLElement=class{attachShadow(){return this.shadowRoot={getElementById:el,querySelector:el,append(){}};}};
@@ -27,7 +28,7 @@ require('./custom_components/matter_wifi_manager/frontend/panel.js');
    calls.push(d.op);
    return {servers:[{id:'one',name:'Home'},{id:'two',name:'Lab'}],
    devices:[{id:2,name:'Bulb',online:true},{id:4,name:'Light',online:true}],
-   details:{fabric:'Studio',ssid:'Home',saved:1,slots:1,limit:300,supported:true},change:{committed:true}}[d.op];
+   details:{secure:true,fabric:'Studio',ssid:'Home',saved:1,slots:1,limit:300,supported:true},change:{committed:true,operation:{outcome:'Success',steps:[],started:1,reason:'Verified'}}}[d.op];
  }};
  await p.systems();
  assert.equal(el('settings').href,'/config/integrations/integration/matter#config_entry=one');
@@ -55,10 +56,12 @@ require('./custom_components/matter_wifi_manager/frontend/panel.js');
  assert(el('reviewText').textContent.includes('Node 4'));
  assert(el('reviewText').textContent.includes('Lab'));
  el('cancel').onclick();
+ assert.equal(pass.value,'');pass.value='dummy1234';
  assert(!calls.includes('change'));
  review();el('ack').checked=true;el('ack').onchange();
  el('apply').onclick();await new Promise(r=>setImmediate(r));
  assert.equal(calls.filter(o=>o==='change').length,1);
+ assert.equal(el('phase').textContent,'Success. Verified');
  assert.equal(el('pass').value,'');
  p.ha.callApi=async()=>({supported:true,read_only:true,seconds:240,limit:120});
  await p.read();
