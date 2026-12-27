@@ -1,6 +1,6 @@
 # Matter WiFi Manager
 
-Version 0.4.1 is a development build. The sidebar panel and migration code have not yet been verified on live hardware. Use an isolated test instance before deploying. Use the integration cogwheel to set the default recovery window or disable the default read-only mode for that system. Open Matter WiFi in the sidebar for devices and live readings. Refresh the panel after changing settings. Systems without a manager entry are read-only.
+Version 0.4.2 is a development build. The sidebar panel and migration code have not yet been verified on live hardware. Use an isolated test instance before deploying. Use the integration cogwheel to set the default recovery window or disable the default read-only mode for that system. Open Matter WiFi in the sidebar for devices and live readings. Refresh the panel after changing settings. Systems without a manager entry are read-only.
 
 ## Using the sidebar
 
@@ -10,11 +10,11 @@ Change Wi-Fi accepts a different SSID and an 8–63 character printable ASCII pa
 
 ## Finding a network
 
-In Change Wi-Fi select **Scan nearby Wi-Fi**. The selected Matter device scans from its own position. Click a result in Home Assistant to fill only the SSID. Your password field stays unchanged. Check it before reviewing the change. You can also type a name directly.
+In Nearby Wi-Fi select **Scan nearby Wi-Fi**. The selected Matter device scans from its own position. Click a result in Home Assistant to fill only the SSID. Your password field stays unchanged. Check it before reviewing the change. You can also type a name directly.
 
 Choose a single scan or a 5, 10 or 20 second survey. Stop waits for the current request. A slow device can exceed the requested interval. Repeat scans accumulate until you clear results, refresh details, switch devices or leave the panel. Each BSSID has its own row showing band, channel, latest signal, sightings and minimum, mean and maximum RSSI in dBm. Less negative readings indicate stronger reception. One sample cannot show stability. Unknown radios are shown for one round only. Choosing a row does not lock the device to a radio.
 
-The scan control appears when changes are enabled and the device advertises ScanNetworks. The integration sends no password or commissioning changes for a scan. If firmware rejects standalone scans, use manual entry. Nearby results stay out of migration history.
+Administrators can scan in read-only mode on schema 11 devices advertising ScanNetworks outside recovery. Credential submission retains separate transport and write checks. The integration sends no password or commissioning changes for a scan. If firmware rejects standalone scans, use manual entry. Nearby results stay out of migration history.
 
 ## Before testing writes
 
@@ -28,7 +28,7 @@ Run check_ha.py inside a network-isolated HA container with this repository moun
 
 ## Wi-Fi change history (0.4.0)
 
-The admin panel offers Selected device and All systems and devices views of the same 100 most recent confirmed attempts. Select an entry to expand its command statuses. Matching uses HA Matter entry ID and node ID. History starts after installation. No previous attempts are imported.
+The admin panel offers named device filters for the active system and an All systems and devices view of the same 100 most recent confirmed attempts. Select an entry to expand its command statuses. Matching uses HA Matter entry ID and node ID. History starts after installation. No previous attempts are imported.
 
 - **Running** means HA has started processing the submitted change.
 - **Success** requires an acknowledged commit and a fresh connected target SSID read with successful networking status.

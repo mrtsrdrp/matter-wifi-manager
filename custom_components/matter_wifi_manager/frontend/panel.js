@@ -43,6 +43,12 @@ dialog{max-width:min(440px,92vw);margin:auto;background:var(--card-background-co
 #radios strong{white-space:pre-wrap;unicode-bidi:isolate}
 #radios button:hover{border-color:var(--accent)}
 #survey{margin-top:16px}
+#events{margin:16px 0;color:var(--secondary-text-color)}
+#clearHistory{margin-top:16px;color:var(--error-color);font-size:13px}
+#survey .title{justify-content:flex-start;gap:12px}
+#survey label{display:flex;align-items:center;gap:10px;margin:0}
+#duration{margin:0;width:auto}
+#unavailable{margin-bottom:0}
 </style>
 <header><button id="menu" aria-label="Toggle sidebar"><ha-icon icon="mdi:menu"></ha-icon></button>Matter WiFi Manager</header>
 <main>
@@ -63,8 +69,8 @@ dialog{max-width:min(440px,92vw);margin:auto;background:var(--card-background-co
 <dl></dl><small id="stamp"></small>
 </section>
 <section id="edit" hidden>
-<h2>Change Wi-Fi</h2>
-<p id="unavailable" hidden></p>
+<h2>Nearby Wi-Fi</h2>
+<small id="scanSource"></small>
 <div id="survey" hidden>
 <div class="title"><button id="scan">Scan nearby Wi-Fi</button>
 <label>Sampling<select id="duration"><option value="0">Single scan</option><option value="5">5 seconds</option><option value="10">10 seconds</option><option value="20">20 seconds</option></select></label>
@@ -72,9 +78,13 @@ dialog{max-width:min(440px,92vw);margin:auto;background:var(--card-background-co
 <small>Select a radio to fill only the network name, or type it below. The device chooses the access point.</small>
 <small id="scanStatus" role="status"></small><div id="radios"></div>
 </div>
+<label>Network name (SSID)<input id="target" form="change" autocomplete="off" required maxlength="32" autocapitalize="off" spellcheck="false"></label>
+</section>
+<section id="credentials" hidden>
+<h2>Change Wi-Fi</h2>
+<p id="unavailable" hidden></p>
 <form id="change" autocomplete="off">
-<div class="row"><label>New network name (SSID)<input id="target" required maxlength="32" autocapitalize="off" spellcheck="false"></label>
-<div class="secret"><label for="pass">Wi-Fi password</label>
+<div><div class="secret"><label for="pass">Wi-Fi password</label>
 <input id="pass" type="password" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore="true" autocorrect="off" autocapitalize="off" spellcheck="false" minlength="8" maxlength="63" required>
 <button id="eye" type="button" aria-label="Hold to show Wi-Fi password" title="Hold to show Wi-Fi password"><ha-icon id="eyeIcon" icon="mdi:eye-outline"></ha-icon></button></div></div>
 <small>Use a different SSID and an 8–63 character printable ASCII passphrase. Use HTTPS and a trusted Matter Server. Keep both networks available.</small>
@@ -89,10 +99,10 @@ dialog{max-width:min(440px,92vw);margin:auto;background:var(--card-background-co
 </fieldset>
 <section>
 <div class="title"><h2>Wi-Fi change history</h2><button id="refreshHistory">Refresh history</button></div>
-<label>Show<select id="scope"><option value="device">Selected device</option><option value="all">All systems and devices</option></select></label>
-<button id="clearHistory">Clear selected system history</button>
+<label>Device history<select id="scope"></select></label>
 <div id="events" class="events"></div>
 <small>Latest 100 attempts across all systems. Unconfirmed means the final network could not be verified.</small>
+<button id="clearHistory" hidden></button>
 </section>
 <dialog><h2>Confirm Wi-Fi change</h2><p id="reviewText"></p>
 <div class="warning">Experimental. The device may go offline. Keep it powered and within reach. Do not restart Home Assistant during the change. The timer may expire without restoring access. A power cycle or, as a last resort, a factory reset and re-pairing may be needed.</div>
@@ -123,7 +133,11 @@ class MatterWifiManager extends HTMLElement {
     el('menu').onclick = () => this.dispatchEvent(new CustomEvent('hass-toggle-menu',{bubbles:true,composed:true}));
     el('reload').onclick = () => this.run(() => this.systems());
     el('system').onchange = () => this.run(() => this.devices());
-    el('device').onchange = el('refresh').onclick = () => this.run(() => this.read());
+    el('device').onchange = () => {
+      el('scope').value=el('device').value;
+      return this.run(() => this.read());
+    };
+    el('refresh').onclick = () => this.run(() => this.read());
     const eye=el('eye'), pass=el('pass');
     const show = visible => {
       pass.type=visible?'text':'password';
@@ -237,14 +251,20 @@ class MatterWifiManager extends HTMLElement {
     }
   }
   async history(progress=false) {
-    const el=this.el, scope=progress?'device':el('scope').value || 'device';
+    const el=this.el, filter=el('scope').value;
+    const scope=!progress && filter==='all'?'all':'device';
+    const node=Number(progress || !filter || filter==='device'?el('device').value:filter);
     const seq=this.seq=(this.seq||0)+1;
     const container=el(progress?'trace':'events');
     if(scope==='device' && !el('device').value){container.textContent='Select a device or choose all systems.';return;}
     try {
-      const rows=await this.api('history',{scope});
+      const rows=await this.api('history',{scope,node});
       if(seq!==this.seq || !Array.isArray(rows)) return;
       if(progress && rows[0]?.outcome!=='Running') return;
+      if(!progress){
+        el('clearHistory').hidden=!rows.length || !el('system').value || scope==='all';
+        el('clearHistory').textContent='Clear all device history for '+(el('system').selectedOptions[0]?.text||'this system');
+      }
       this.renderRows(container,progress?rows.slice(0,1):rows,progress);
       if(progress) el('phase').textContent='Changing Wi-Fi. Keep this page open.';
     } catch {if(seq===this.seq) container.textContent='History unavailable. Refresh to retry.';}
@@ -362,13 +382,14 @@ class MatterWifiManager extends HTMLElement {
     this.clearSurvey();
     this.mask();
     this.el('change').reset();
-    this.el('live').hidden=this.el('edit').hidden=true;
+    this.el('credentials').hidden=this.el('live').hidden=this.el('edit').hidden=true;
     this.info=null;
   }
   async systems() {
     this.reset();
     const el=this.el, last=el('system').value;
     el('reference').hidden=true;
+    this.historyChoices([]);
     el('system').replaceChildren(); el('device').replaceChildren();
     const list=await this.api('servers');
     list.forEach((s,i)=>el('system').add(new Option(s.name+(list.length>1?' · '+s.id.slice(-6):''),s.id,false,s.id===last)));
@@ -386,13 +407,25 @@ class MatterWifiManager extends HTMLElement {
     el('identity').textContent='Integration: '+title+(fabric?'  /  Fabric: '+fabric:'');
     el('reference').hidden=false;
   }
+  historyChoices(list){
+    const picker=this.el('scope'), system=this.el('system').value;
+    const last=this.historySystem===system?picker.value:'';
+    this.historySystem=system;
+    picker.replaceChildren();
+    for(const d of list)picker.add(new Option(d.name+' · Node '+d.id,String(d.id),false,String(d.id)===last));
+    picker.add(new Option('All systems and devices','all',false,last==='all'));
+    this.el('clearHistory').hidden=true;
+  }
   async devices() {
     this.reset();
     this.reference();
     const select=this.el('device'), last=select.value;
     select.replaceChildren();
+    this.historyChoices([]);
     const list=await this.api('devices');
     list.forEach(d=>select.add(new Option(d.name+' · Node '+d.id+(d.online?'':' · Offline'),d.id,false,String(d.id)===last)));
+    this.historyChoices(list);
+    this.el('scope').value=select.value||'all';
     if (!list.length) return 'No Matter Wi-Fi devices found on this system.';
     return this.read();
   }
@@ -412,13 +445,22 @@ class MatterWifiManager extends HTMLElement {
       term.textContent=label; value.textContent=val??'Unavailable'; box.append(term,value); grid.append(box);
     }
     el('stamp').textContent='Read at '+new Date().toLocaleTimeString();
-    el('live').hidden=el('edit').hidden=false;
-    const blocked=d.pending?'Recovery pending. Refresh after the timer expires. If the device remains offline, a power cycle may be needed.':
-      (!d.secure || globalThis.location?.protocol!=='https:')?'Changes require HTTPS and WSS, loopback WS or the managed Matter add-on.':'';
-    el('change').hidden=!!blocked || !!d.read_only || !d.supported;
-    el('survey').hidden=el('change').hidden || !d.scan_supported;
-    el('unavailable').hidden=!el('change').hidden;
-    el('unavailable').textContent=blocked || (d.read_only?'Read-only mode is active. Check Matter WiFi Manager settings for this system.':'Read-only. Requires Matter Server schema 11, one connected network, supported commands and at least 90 seconds of fail-safe time.');
+    el('credentials').hidden=el('live').hidden=el('edit').hidden=false;
+    const name=el('device').selectedOptions[0]?.text||'Device';
+    el('survey').hidden=!!d.pending || !d.scan_supported;
+    el('scanSource').textContent=name+(d.pending?' · Scan paused during recovery.':
+      !d.scan_supported?' · Scan unavailable. Enter a network name manually.':'');
+    const reasons=[];
+    if(d.pending)reasons.push('Recovery pending. Refresh after the timer expires.');
+    if(d.read_only)reasons.push('Turn off read-only mode in Matter WiFi Manager settings to enable changes.');
+    if(globalThis.location?.protocol!=='https:')reasons.push('Open Home Assistant over HTTPS.');
+    else if(d.https===false)reasons.push('Home Assistant received HTTP. Check the trusted proxy settings.');
+    if(d.server_trusted===false)reasons.push('The Matter Server connection requires WSS, numeric loopback WS or the managed add-on.');
+    if(!d.secure && !reasons.length)reasons.push('Refresh the panel to verify the connection.');
+    if(!d.supported)reasons.push('This device or Matter Server does not meet the Wi-Fi change requirements.');
+    el('change').hidden=!!reasons.length;
+    el('unavailable').hidden=!reasons.length;
+    el('unavailable').textContent=reasons.join(' ');
     el('seconds').replaceChildren();
     const windows=[90,120,180,240,300].filter(n=>n<=d.limit);
     const preferred=Math.min(d.seconds || 180,windows[windows.length-1]);

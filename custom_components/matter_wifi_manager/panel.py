@@ -102,13 +102,14 @@ class ManagerView(HomeAssistantView):
                         if type(node) is not int or node < 1:
                             raise Problem("Select a device.")
                         if op == "scan":
-                            if read_only or history.pending(entry.entry_id, node) or greeting.get("schema_version") != 11:
+                            if history.pending(entry.entry_id, node) or greeting.get("schema_version") != 11:
                                 raise Problem("Scan unavailable. Check settings and pending recovery.")
                             return self.json(await scan(server, node))
                         if op == "details":
                             info = await details(server, node)
                             await history.observe(entry.entry_id, node, info["ssid"], info["status"])
-                            info.update(secure=secure, pending=history.pending(entry.entry_id, node))
+                            info.update(secure=secure, https=request.secure, server_trusted=trusted(entry.data), pending=history.pending(entry.entry_id, node))
+                            info["scan_supported"] = info["scan_supported"] and greeting.get("schema_version") == 11
                             info.update(read_only=read_only, seconds=seconds)
                             info["fabric"] = await read_label(server, node)
                             info["supported"] = info["supported"] and greeting.get("schema_version") == 11
@@ -150,5 +151,5 @@ async def setup_panel(hass, entry):
     if not state["entries"]:
         await async_register_panel(hass, webcomponent_name="matter-wifi-manager",
             frontend_url_path=PATH, sidebar_title="Matter WiFi", sidebar_icon="mdi:wifi-cog",
-            module_url="/matter_wifi_manager/frontend/panel.js?v=0.4.1", require_admin=True)
+            module_url="/matter_wifi_manager/frontend/panel.js?v=0.4.2", require_admin=True)
     state["entries"].add(entry.entry_id)
