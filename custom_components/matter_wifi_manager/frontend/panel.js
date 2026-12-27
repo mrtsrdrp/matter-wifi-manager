@@ -21,6 +21,9 @@ fieldset{border:0;padding:0;margin:0;min-width:0}
 dialog{max-width:min(440px,92vw);margin:auto;background:var(--card-background-color,#222)}dialog::backdrop{background:#0009}
 #reviewText{white-space:pre-wrap;overflow-wrap:anywhere;color:inherit}
 @media(max-width:620px){main{margin:16px auto;padding:0 10px 32px}.row{display:block}section{padding:17px}dl{grid-template-columns:1fr 1fr}.row button{width:100%;margin:5px 0}}
+#reference:not([hidden]){display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;font-size:14px}
+#settings{color:var(--accent);font-weight:550;text-underline-offset:3px;padding:6px 0}
+#identity{color:var(--secondary-text-color);overflow-wrap:anywhere}
 </style>
 <header><button id="menu" aria-label="Toggle sidebar"><ha-icon icon="mdi:menu"></ha-icon></button>Matter WiFi Manager</header>
 <main>
@@ -30,6 +33,10 @@ dialog{max-width:min(440px,92vw);margin:auto;background:var(--card-background-co
 <div class="title"><h2>Choose a device</h2><button id="reload">Reload systems</button></div>
 <div class="row"><label>Matter system<select id="system"></select></label>
 <label>Wi-Fi device<select id="device"></select></label></div>
+<div id="reference" hidden>
+<a id="settings" target="_blank" rel="noopener noreferrer">Open system settings ↗</a>
+<span id="identity"></span>
+</div>
 </section>
 <section id="live" hidden>
 <div class="title"><h2>Current Wi-Fi</h2><button id="refresh">Refresh details</button></div>
@@ -131,6 +138,7 @@ class MatterWifiManager extends HTMLElement {
   async systems() {
     this.reset();
     const el=this.el, last=el('system').value;
+    el('reference').hidden=true;
     el('system').replaceChildren(); el('device').replaceChildren();
     const list=await this.api('servers');
     list.forEach((s,i)=>el('system').add(new Option(s.name+(list.length>1?' · '+s.id.slice(-6):''),s.id,false,s.id===last)));
@@ -138,8 +146,19 @@ class MatterWifiManager extends HTMLElement {
     if (!list.length) return 'No loaded Matter systems found.';
     return this.devices();
   }
+  reference(fabric) {
+    const el=this.el, key=el('system').value;
+    const title=this.systemNames.get(key);
+    const option=el('system').selectedOptions[0];
+    option.text=fabric && fabric !== title ? title+' · '+fabric : title;
+    el('settings').href='/config/integrations/integration/matter#config_entry='+encodeURIComponent(key);
+    el('settings').title='Open '+title+' in Home Assistant (new tab)';
+    el('identity').textContent='Integration: '+title+(fabric?'  /  Fabric: '+fabric:'');
+    el('reference').hidden=false;
+  }
   async devices() {
     this.reset();
+    this.reference();
     const select=this.el('device'), last=select.value;
     select.replaceChildren();
     const list=await this.api('devices');
@@ -149,11 +168,10 @@ class MatterWifiManager extends HTMLElement {
   }
   async read() {
     this.reset();
-    const el=this.el, option=el('system').selectedOptions[0];
-    const title=this.systemNames.get(el('system').value);
-    option.text=title;
+    const el=this.el;
+    this.reference();
     const d=this.info=await this.api('details');
-    if (d.fabric && d.fabric !== title) option.text=title+' · '+d.fabric;
+    this.reference(d.fabric);
     el('ssid').textContent=d.ssid || 'No connected SSID reported';
     el('badge').textContent=d.ssid?'Connected':'Unknown';
     const grid=this.shadowRoot.querySelector('dl');

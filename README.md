@@ -1,10 +1,10 @@
 # Matter WiFi Manager
 
-Version 0.2.1 is a development build. The sidebar panel and migration code have not yet been verified on live hardware. Use an isolated test instance before deploying. The original Configure dialog remains available for a quick read-only check.
+Version 0.2.2 is a development build. The sidebar panel and migration code have not yet been verified on live hardware. Use an isolated test instance before deploying. The original Configure dialog remains available for a quick read-only check.
 
 ## Using the sidebar
 
-Install the matter_wifi_manager folder under custom_components, restart HA and add Matter WiFi Manager once if needed. Open **Matter WiFi** as an administrator. Choose a loaded Matter system, then a Wi-Fi node. The selected system shows its integration title plus the current fabric label reported by the selected device, when available. Refresh reads the current network from the device. Available diagnostics depend on the node. Only native root Wi-Fi endpoints are listed.
+Install the matter_wifi_manager folder under custom_components, restart HA and add Matter WiFi Manager once if needed. Open **Matter WiFi** as an administrator. Choose a loaded Matter system, then a Wi-Fi node. The selected system shows its integration title plus the current fabric label reported by the selected device, when available. Open system settings jumps to the selected Home Assistant Matter entry in a new tab. The entry title and the device-reported fabric label are separate names. After editing a title in Home Assistant, use Reload systems. Refresh reads the current network from the device. Available diagnostics depend on the node. Only native root Wi-Fi endpoints are listed.
 
 Change Wi-Fi accepts a different SSID and an 8–63 character printable ASCII passphrase. Choose the recovery window, review the system, node and target SSID, then explicitly confirm. Cancel before applying to leave the device alone. No scanning or same-SSID password rotation in this version.
 
