@@ -29,6 +29,15 @@ dialog{max-width:min(440px,92vw);margin:auto;background:var(--card-background-co
 #pass{padding-right:52px}
 #eye{position:absolute;right:2px;bottom:2px;width:44px;height:44px;padding:0;border:0;background:transparent;touch-action:none;user-select:none;-webkit-touch-callout:none}
 #pass::-ms-reveal{display:none}
+.events details{padding:14px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.events summary{cursor:pointer;line-height:1.6}
+.events b{margin-right:12px}
+.events [data-result=Success]{color:var(--success-color,#169961)}
+.events [data-result=Failed]{color:var(--error-color,#dc5656)}
+.events [data-result=Unconfirmed]{color:var(--warning-color,#d8971a)}
+.events pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;font-size:13px}
+#progress{width:min(560px,92vw);max-width:92vw}
+@media(max-width:600px){#progress{width:100%;height:100%;max-width:100%;max-height:100%;border-radius:0}}
 </style>
 <header><button id="menu" aria-label="Toggle sidebar"><ha-icon icon="mdi:menu"></ha-icon></button>Matter WiFi Manager</header>
 <main>
@@ -66,11 +75,19 @@ dialog{max-width:min(440px,92vw);margin:auto;background:var(--card-background-co
 </form>
 </section>
 </fieldset>
+<section>
+<div class="title"><h2>Wi-Fi change history</h2><button id="refreshHistory">Refresh history</button></div>
+<label>Show<select id="scope"><option value="device">Selected device</option><option value="all">All systems and devices</option></select></label>
+<div id="events" class="events"></div>
+<small>Latest 100 attempts across all systems. Unconfirmed means the final network could not be verified.</small>
+</section>
 <dialog><h2>Confirm Wi-Fi change</h2><p id="reviewText"></p>
-<div class="warning">Experimental. The device may go offline. Keep it powered and within reach. Do not restart Home Assistant during the change.</div>
+<div class="warning">Experimental. The device may go offline. Keep it powered and within reach. Do not restart Home Assistant during the change. The timer may expire without restoring access. A power cycle or, as a last resort, a factory reset and re-pairing may be needed.</div>
 <label><input id="ack" type="checkbox"> I can access the device if recovery fails.</label>
 <div class="row"><button id="cancel">Cancel</button><button id="apply" class="primary" disabled>Change Wi-Fi</button></div>
 </dialog>
+<dialog id="progress"><h2>Wi-Fi change</h2><p id="phase" role="status"></p>
+<div id="trace" class="events"></div><button id="dismiss" disabled>Close</button></dialog>
 </main>`;
 
 class MatterWifiManager extends HTMLElement {
@@ -79,6 +96,9 @@ class MatterWifiManager extends HTMLElement {
     this.attachShadow({mode:'open'}).append(template.content.cloneNode(true));
     const el = this.el = id => this.shadowRoot.getElementById(id);
     const dialog = this.shadowRoot.querySelector('dialog');
+    el('scope').onchange=el('refreshHistory').onclick=()=>this.history();
+    el('dismiss').onclick=()=>el('progress').close();
+    el('progress').oncancel=e=>{if(this.busy)e.preventDefault();};
     el('menu').onclick = () => this.dispatchEvent(new CustomEvent('hass-toggle-menu',{bubbles:true,composed:true}));
     el('reload').onclick = () => this.run(() => this.systems());
     el('system').onchange = () => this.run(() => this.devices());
@@ -125,17 +145,67 @@ class MatterWifiManager extends HTMLElement {
     el('apply').onclick = () => {
       if (!el('ack').checked || this.busy) return;
       dialog.close();
-      el('notice').scrollIntoView({block:'start'});
+      const payload = {ssid:el('target').value,password:el('pass').value,seconds:Number(el('seconds').value),
+        previous:this.info.ssid,slots:this.info.slots,confirmed:true};
+      el('pass').value='';
+      el('trace').replaceChildren();
+      el('phase').textContent='Starting verification…';
+      el('dismiss').disabled=true;
+      el('progress').showModal();
       this.run(async () => {
-        const payload = {ssid:el('target').value,password:el('pass').value,seconds:Number(el('seconds').value),
-          previous:this.info.ssid,slots:this.info.slots,confirmed:true};
-        el('pass').value = '';
-        el('edit').hidden = el('live').hidden = true;
-        await this.api('change',payload);
-        await this.read();
-        return 'Change committed. Check current Wi-Fi below.';
-      },'Changing Wi-Fi and verifying the new connection… Keep this page open.');
+        let message='Change unconfirmed. Check history and refresh the device before retrying.';
+        const timer=setInterval(()=>this.history(true),2000);
+        try {
+          const result=await this.api('change',payload);
+          message=result.committed?'Success. Commit acknowledged and target network verified.':message;
+        } catch (e) {
+          message=e.safe || message;
+        } finally {
+          clearInterval(timer);
+          el('phase').textContent=message;
+          el('dismiss').disabled=false;
+          await this.history();
+        }
+        try { await this.read(); } catch { message+=' Device details unavailable. Reload systems later.'; }
+        return message;
+      },'Changing Wi-Fi…');
     };
+  }
+  renderRows(container,rows,expanded=false) {
+    container.replaceChildren();
+    if (!rows.length) {container.textContent='No Wi-Fi changes recorded yet.';return;}
+    container.textContent='';
+    const time=t=>new Date(t*1000).toLocaleString();
+    for (const r of rows) {
+      const item=document.createElement('details'), head=document.createElement('summary');
+      const badge=document.createElement('b'), body=document.createElement('pre');
+      badge.dataset.result=r.outcome;
+      badge.textContent=r.outcome;
+      const title=time(r.started)+' · '+r.system+' · Node '+r.node+' · '+JSON.stringify(r.previous)+' → '+JSON.stringify(r.target);
+      head.append(badge,title);
+      const lines=[r.reason,'Window: '+r.seconds+' s · '+(r.ended?Math.round(r.ended-r.started)+' s elapsed':'No end time'),
+        'Operation: '+r.id,'HA user ID: '+r.actor];
+      if(r.observed) lines.push('Observed '+JSON.stringify(r.observed)+' at '+time(r.observed_at));
+      if(r.outcome==='Running' && r.armed) lines.push('Estimated window remaining: '+Math.max(0,Math.ceil(r.armed+r.seconds-Date.now()/1000))+' s');
+      for(const step of r.steps) lines.push(time(step.started)+' · '+step.command+' → '+step.result+
+          (step.status==null?'':' ('+step.status+')')+(step.ms==null?'':' · '+step.ms+' ms'));
+      body.textContent=lines.join('\n');
+      item.open=expanded;
+      item.append(head,body);container.append(item);
+    }
+  }
+  async history(progress=false) {
+    const el=this.el, scope=progress?'device':el('scope').value || 'device';
+    const seq=this.seq=(this.seq||0)+1;
+    const container=el(progress?'trace':'events');
+    if(scope==='device' && !el('device').value){container.textContent='Select a device or choose all systems.';return;}
+    try {
+      const rows=await this.api('history',{scope});
+      if(seq!==this.seq || !Array.isArray(rows)) return;
+      if(progress && rows[0]?.outcome!=='Running') return;
+      this.renderRows(container,progress?rows.slice(0,1):rows,progress);
+      if(progress) el('phase').textContent='Changing Wi-Fi. Keep this page open.';
+    } catch {if(seq===this.seq) container.textContent='History unavailable. Refresh to retry.';}
   }
   connectedCallback(){
     window.addEventListener('blur',this.mask);
@@ -163,7 +233,7 @@ class MatterWifiManager extends HTMLElement {
     el('notice').textContent=message;
     try { el('notice').textContent=await fn() || ''; }
     catch (e) { el('notice').textContent=e.safe || 'Request interrupted. Reload systems and check live status before retrying.'; }
-    finally { this.busy=el('controls').disabled=false; }
+    finally { this.busy=el('controls').disabled=false; await this.history(); }
   }
   async api(op,extra={}) {
     const r=await this.ha.callApi('POST','matter_wifi_manager/query',

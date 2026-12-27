@@ -18,6 +18,7 @@ class Problem(Exception):
 class Server:
     def __init__(self, socket):
         self.socket = socket
+        self.trace = None
 
     async def call(self, command, **args):
         token = str(next(IDS))
@@ -31,12 +32,34 @@ class Server:
                     return msg["result"]
 
     async def command(self, node, cluster, name, **payload):
-        result = await self.call("device_command", node_id=node, endpoint_id=0,
-                                 cluster_id=cluster, command_name=name, payload=payload)
-        key = "errorCode" if cluster == 48 else "networkingStatus"
-        status = result.get(key) if isinstance(result, dict) else None
-        if type(status) is not int or status != 0:
-            raise Problem(name + " failed or returned an unexpected status.")
+        step = dict(command=name, cluster=cluster, started=time.time(), result="Pending")
+        if self.trace is not None:
+            self.trace["steps"].append(step)
+            self.trace["reason"] = name
+        try:
+            result = await self.call("device_command", node_id=node, endpoint_id=0,
+                                     cluster_id=cluster, command_name=name, payload=payload)
+            key = "errorCode" if cluster == 48 else "networkingStatus"
+            status = result.get(key) if isinstance(result, dict) else None
+            if type(status) is not int:
+                step["result"] = "Unexpected reply"
+                raise Problem(name + " status missing.")
+            step.update(status=status, result="Accepted" if status == 0 else "Rejected")
+            if status != 0:
+                raise Problem(name + " rejected.")
+            if name == "ArmFailSafe" and self.trace is not None:
+                self.trace["armed"] = time.time()
+        except TimeoutError:
+            step["result"] = "Timeout"
+            raise
+        except Problem:
+            if step["result"] == "Pending":
+                step["result"] = "Server error"
+            raise
+        finally:
+            if step["result"] == "Pending":
+                step["result"] = "Interrupted"
+            step["ms"] = round((time.time() - step["started"]) * 1000)
 
 
 def encode(value):
@@ -134,15 +157,15 @@ async def migrate(server, node, data):
                     if live.get("0/49/5") == 0 and any(
                         n.get("0") == encode(target) and n.get("1") is True
                         for n in live.get("0/49/1", [])):
-                        if time.monotonic() >= deadline:
-                            break
-                        committing = True
-                        await server.command(node, 48, "CommissioningComplete")
-                        return {"committed": True}
+                        break
                 except (Problem, TimeoutError):
                     pass
                 await asyncio.sleep(3)
-            raise TimeoutError
+            if time.monotonic() >= deadline:
+                raise TimeoutError
+            committing = True
+            await server.command(node, 48, "CommissioningComplete")
+            return {"committed": True}
     except Exception:
         if committing:
             raise Problem("Commit outcome unknown. Check the live network before retrying.") from None

@@ -1,6 +1,6 @@
 # Matter WiFi Manager
 
-Version 0.2.4 is a development build. The sidebar panel and migration code have not yet been verified on live hardware. Use an isolated test instance before deploying. Use the integration cogwheel to set the default recovery window or enable read-only mode for that system. Open Matter WiFi in the sidebar for devices and live readings. Refresh the panel after changing settings. Systems without a manager entry are read-only.
+Version 0.3.0 is a development build. The sidebar panel and migration code have not yet been verified on live hardware. Use an isolated test instance before deploying. Use the integration cogwheel to set the default recovery window or enable read-only mode for that system. Open Matter WiFi in the sidebar for devices and live readings. Refresh the panel after changing settings. Systems without a manager entry are read-only.
 
 ## Using the sidebar
 
@@ -17,3 +17,16 @@ Writes target schema 11 with one saved connected network and supported commissio
 ## Tests
 
 Run check_ha.py inside a network-isolated HA container with this repository mounted read-only. The Python suite simulates Matter operations. test_panel.cjs checks handlers against a minimal simulated DOM. Browser rendering and real-device commissioning require separate testing.
+
+## Wi-Fi change history (0.3.0)
+
+The admin panel offers Selected device and All systems and devices views of the same 100 most recent confirmed attempts. Select an entry to expand its command statuses. Matching uses HA Matter entry ID and node ID. History starts after installation. No previous attempts are imported.
+
+- **Running** means HA has started processing the submitted change.
+- **Success** requires an acknowledged commit and a fresh connected target SSID read with successful networking status.
+- **Failed** indicates a failure before changes, explicit device rejection, or a later observation of the original network after the recovery window. A rejection alone does not establish recovery.
+- **Unconfirmed** covers missing evidence, a lost response or interruption. Reload device details after the recovery window to record a later connected network. A later observation cannot establish whether a power cycle was required or exactly when recovery occurred.
+
+The local HA store contains network names, system and user identifiers, timestamps, requested duration and selected command results. Protect HA backups accordingly. Passwords, command payloads and raw replies are excluded. History is capped globally. Command details for a running change may be lost on restart.
+
+Keep the device powered through the recovery window. If access remains unavailable, check other controllers and try a single normal power cycle when appropriate for the device. Factory reset is a last resort. Check manufacturer instructions first and expect to repair pairings and automations.

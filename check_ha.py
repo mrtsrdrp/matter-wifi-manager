@@ -14,10 +14,10 @@ async def smoke():
     print("Home Assistant", __version__)
     manifest = json.loads(Path("custom_components/matter_wifi_manager/manifest.json").read_text())
     print("Matter WiFi Manager", manifest["version"])
-    assert manifest["version"] == "0.2.4"
+    assert manifest["version"] == "0.3.0"
     assert ConfigEntryState.LOADED.value == "loaded"
     hass = MagicMock()
-    hass.data = {}
+    hass.data = {panel.DOMAIN: {"entries":set(), "lock":asyncio.Lock(), "history":MagicMock()}}
     hass.http.async_register_static_paths = AsyncMock()
     register = panel.async_register_panel
     panel.async_register_panel = AsyncMock()
@@ -42,4 +42,4 @@ async def smoke():
 
 if __name__ == "__main__":
     asyncio.run(smoke())
-    unittest.main(module=None, argv=["checks", "test_client", "test_network"])
+    unittest.main(module=None, argv=["checks", "test_client", "test_network", "test_history"])

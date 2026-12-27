@@ -16,7 +16,7 @@ class Element {
   close(){this.open=false;}
 }
 const el=id=>elements[id]??=new Element();
-global.document={createElement:()=>({content:{cloneNode(){}},append(){}})};
+global.document={createElement:()=>({dataset:{},content:{cloneNode(){}},append(){}})};
 global.customElements={get(){},define(k,c){global.Panel=c;}};
 global.HTMLElement=class{attachShadow(){return this.shadowRoot={getElementById:el,querySelector:el,append(){}};}};
 global.Option=class{constructor(text,value,d,selected){Object.assign(this,{text,value,selected});}};
@@ -70,5 +70,14 @@ require('./custom_components/matter_wifi_manager/frontend/panel.js');
  assert(!el('reference').hidden);
  await p.systems();
  assert(el('reference').hidden);
+ const auditCalls=[];
+ p.ha.callApi=async(method,url,d)=>{auditCalls.push(d);return [{outcome:'Success',steps:[],started:1}]};
+ el('device').value='4';el('system').value='two';
+ el('scope').value='device';await p.history();
+ assert.equal(auditCalls[0].scope,'device');assert.equal(auditCalls[0].node,4);
+ assert.equal(auditCalls[0].server,'two');
+ el('scope').value='all';await p.history();
+ assert.equal(auditCalls[1].scope,'all');
+ assert.equal(el('events').textContent,'');
  console.log('Panel handler checks passed');
 })().catch(err=>{console.error(err);process.exitCode=1;});

@@ -7,8 +7,11 @@ from homeassistant.components.http import HomeAssistantView, StaticPathConfig
 from homeassistant.components.panel_custom import async_register_panel
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+from homeassistant.helpers.storage import Store
+
 from . import DOMAIN
-from .network import Problem, Server, details, inventory, migrate, read_label
+from .history import History, tracked_change
+from .network import Problem, Server, details, inventory, read_label
 
 PATH = "matter-wifi-manager"
 
@@ -42,6 +45,11 @@ class ManagerView(HomeAssistantView):
             data = await request.json()
             servers = sources(hass)
             op = data["op"]
+            history = state["history"]
+            if op == "history":
+                if data.get("scope") == "device":
+                    return self.json(history.select(data["server"], data["node"]))
+                return self.json(history.select())
             if op == "servers":
                 return self.json([dict(id=k, name=v.title) for k, v in servers.items()])
             entry = servers.get(data.get("server"))
@@ -54,25 +62,35 @@ class ManagerView(HomeAssistantView):
             if lock.locked():
                 raise Problem("Another operation is running. Please wait.")
             async with lock, asyncio.timeout(360):
-                session = async_get_clientsession(hass)
-                async with session.ws_connect(entry.data["url"], max_msg_size=33554432) as ws:
-                    async with asyncio.timeout(10):
-                        greeting = await ws.receive_json()
-                    server = Server(ws)
-                    if op == "devices":
-                        return self.json(inventory(await server.call("get_nodes")))
-                    node = data.get("node")
-                    if type(node) is not int or node < 1:
+                row = None
+                if op == "change":
+                    if type(data.get("node")) is not int or data["node"] < 1:
                         raise Problem("Select a device.")
-                    if op == "details":
-                        info = await details(server, node)
-                        info.update(read_only=read_only, seconds=seconds)
-                        info["fabric"] = await read_label(server, node)
-                        info["supported"] = info["supported"] and greeting.get("schema_version") == 11
-                        return self.json(info)
-                    if op == "change" and greeting.get("schema_version") == 11:
-                        return self.json(await migrate(server, node, data))
-                    raise Problem("Unsupported operation or Matter Server schema.")
+                    row = await history.begin(entry, data["node"], request["hass_user"].id, data)
+                try:
+                    session = async_get_clientsession(hass)
+                    async with session.ws_connect(entry.data["url"], max_msg_size=33554432) as ws:
+                        async with asyncio.timeout(10):
+                            greeting = await ws.receive_json()
+                        server = Server(ws)
+                        if op == "devices":
+                            return self.json(inventory(await server.call("get_nodes")))
+                        node = data.get("node")
+                        if type(node) is not int or node < 1:
+                            raise Problem("Select a device.")
+                        if op == "details":
+                            info = await details(server, node)
+                            await history.observe(entry.entry_id, node, info["ssid"])
+                            info.update(read_only=read_only, seconds=seconds)
+                            info["fabric"] = await read_label(server, node)
+                            info["supported"] = info["supported"] and greeting.get("schema_version") == 11
+                            return self.json(info)
+                        if op == "change" and greeting.get("schema_version") == 11:
+                            return self.json(await tracked_change(server, node, data, row))
+                        raise Problem("Unsupported operation or Matter Server schema.")
+                finally:
+                    if row is not None:
+                        await history.finish(row)
         except Problem as exc:
             return self.json({"error": str(exc)})
         except Exception:
@@ -81,6 +99,10 @@ class ManagerView(HomeAssistantView):
 
 async def setup_panel(hass, entry):
     state = hass.data.setdefault(DOMAIN, {"entries": set(), "lock": asyncio.Lock()})
+    if "history" not in state:
+        history = History(Store(hass, 1, DOMAIN + ".history"))
+        await history.load()
+        state["history"] = history
     if not state.get("registered"):
         await hass.http.async_register_static_paths([
             StaticPathConfig("/matter_wifi_manager/frontend", str(Path(__file__).parent / "frontend"), False)
@@ -92,5 +114,5 @@ async def setup_panel(hass, entry):
     if not state["entries"]:
         await async_register_panel(hass, webcomponent_name="matter-wifi-manager",
             frontend_url_path=PATH, sidebar_title="Matter WiFi", sidebar_icon="mdi:wifi-cog",
-            module_url="/matter_wifi_manager/frontend/panel.js?v=0.2.4", require_admin=True)
+            module_url="/matter_wifi_manager/frontend/panel.js?v=0.3.0", require_admin=True)
     state["entries"].add(entry.entry_id)
