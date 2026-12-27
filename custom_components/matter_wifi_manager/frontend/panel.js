@@ -24,6 +24,11 @@ dialog{max-width:min(440px,92vw);margin:auto;background:var(--card-background-co
 #reference:not([hidden]){display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;font-size:14px}
 #settings{color:var(--accent);font-weight:550;text-underline-offset:3px;padding:6px 0}
 #identity{color:var(--secondary-text-color);overflow-wrap:anywhere}
+.secret{position:relative;font-size:14px;margin:12px 0}
+.secret label{margin:0}
+#pass{padding-right:52px}
+#eye{position:absolute;right:2px;bottom:2px;width:44px;height:44px;padding:0;border:0;background:transparent;touch-action:none;user-select:none;-webkit-touch-callout:none}
+#pass::-ms-reveal{display:none}
 </style>
 <header><button id="menu" aria-label="Toggle sidebar"><ha-icon icon="mdi:menu"></ha-icon></button>Matter WiFi Manager</header>
 <main>
@@ -48,14 +53,16 @@ dialog{max-width:min(440px,92vw);margin:auto;background:var(--card-background-co
 <p id="unavailable" hidden></p>
 <form id="change" autocomplete="off">
 <div class="row"><label>New network name (SSID)<input id="target" required maxlength="32" autocapitalize="off" spellcheck="false"></label>
-<label>Wi-Fi password<input id="pass" type="password" autocomplete="new-password" minlength="8" maxlength="63" required></label></div>
+<div class="secret"><label for="pass">Wi-Fi password</label>
+<input id="pass" type="password" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore="true" autocorrect="off" autocapitalize="off" spellcheck="false" minlength="8" maxlength="63" required>
+<button id="eye" type="button" aria-label="Hold to show Wi-Fi password" title="Hold to show Wi-Fi password"><ha-icon id="eyeIcon" icon="mdi:eye-outline"></ha-icon></button></div></div>
 <small>Use a different SSID and an 8–63 character printable ASCII passphrase. Use HTTPS and a trusted Matter Server. Keep both networks available.</small>
 <hr style="border:0;border-top:1px solid var(--line);margin:22px 0">
 <h3>Fail-safe</h3>
 <label>Recovery window<select id="seconds"></select></label>
 <p id="risk" class="warning"></p>
 <small>Live verification is required. If it fails, the manager leaves the change uncommitted. Recovery depends on device firmware.</small>
-<p><button class="primary" type="submit">Review change</button></p>
+<p><button class="primary" id="review" type="button">Review change</button></p>
 </form>
 </section>
 </fieldset>
@@ -76,8 +83,31 @@ class MatterWifiManager extends HTMLElement {
     el('reload').onclick = () => this.run(() => this.systems());
     el('system').onchange = () => this.run(() => this.devices());
     el('device').onchange = el('refresh').onclick = () => this.run(() => this.read());
-    el('change').onsubmit = e => {
+    const eye=el('eye'), pass=el('pass');
+    const show = visible => {
+      pass.type=visible?'text':'password';
+      el('eyeIcon').icon=visible?'mdi:eye-off-outline':'mdi:eye-outline';
+    };
+    this.mask=()=>show(false);
+    eye.onpointerdown=e=>{
+      if (!e.isPrimary || e.button!==0) return;
       e.preventDefault();
+      eye.setPointerCapture(e.pointerId);
+      show(true);
+    };
+    eye.onpointerup=eye.onpointercancel=eye.onlostpointercapture=eye.onblur=this.mask;
+    eye.oncontextmenu=e=>{e.preventDefault();this.mask();};
+    eye.onkeydown=e=>{
+      if (e.key===' ' || e.key==='Enter') {
+        e.preventDefault();
+        if (!e.repeat) show(true);
+      }
+    };
+    eye.onkeyup=this.mask;
+    el('change').onsubmit=e=>e.preventDefault();
+    el('review').onclick = () => {
+      this.mask();
+      if (!el('change').reportValidity()) return;
       const ssid = el('target').value;
       if (new TextEncoder().encode(ssid).length > 32 || ssid === this.info.ssid || !/^[ -~]{8,63}$/.test(el('pass').value)) {
         el('notice').textContent = 'Enter a different SSID of up to 32 bytes and a valid passphrase.';
@@ -107,7 +137,18 @@ class MatterWifiManager extends HTMLElement {
       },'Changing Wi-Fi and verifying the new connection… Keep this page open.');
     };
   }
-  disconnectedCallback(){this.el('pass').value='';}
+  connectedCallback(){
+    window.addEventListener('blur',this.mask);
+    window.addEventListener('pagehide',this.mask);
+    document.addEventListener('visibilitychange',this.mask);
+  }
+  disconnectedCallback(){
+    this.mask();
+    this.el('pass').value='';
+    window.removeEventListener('blur',this.mask);
+    window.removeEventListener('pagehide',this.mask);
+    document.removeEventListener('visibilitychange',this.mask);
+  }
   set hass(value) {
     this.ha = value;
     if (!this.started) {
@@ -131,6 +172,7 @@ class MatterWifiManager extends HTMLElement {
     return r;
   }
   reset() {
+    this.mask();
     this.el('change').reset();
     this.el('live').hidden=this.el('edit').hidden=true;
     this.info=null;

@@ -10,6 +10,8 @@ class Element {
   append(){}
   scrollIntoView(){}
   focus(){}
+  setPointerCapture(){}
+  reportValidity(){return true;}
   showModal(){this.open=true;}
   close(){this.open=false;}
 }
@@ -37,8 +39,17 @@ require('./custom_components/matter_wifi_manager/frontend/panel.js');
  assert(el('identity').textContent.includes('Fabric: Studio'));
  assert.equal(el('ssid').textContent,'Home');
  el('target').value='IoT';el('pass').value='dummy1234';
- const review=()=>el('change').onsubmit({preventDefault(){}});
+ const eye=el('eye'),pass=el('pass');
+ const hold=()=>eye.onpointerdown({isPrimary:true,button:0,pointerId:1,preventDefault(){}});
+ for (const end of ['onpointerup','onpointercancel','onlostpointercapture','onblur']){
+   hold(); assert.equal(pass.type,'text'); eye[end](); assert.equal(pass.type,'password');
+ }
+ eye.onkeydown({key:' ',preventDefault(){}}); assert.equal(pass.type,'text');
+ eye.onkeyup(); assert.equal(pass.type,'password');
+ hold();
+ const review=()=>el('review').onclick();
  review();
+ assert.equal(pass.type,'password');
  assert(el('apply').disabled);
  assert(!el('reviewText').textContent.includes('dummy1234'));
  assert(el('reviewText').textContent.includes('Node 4'));

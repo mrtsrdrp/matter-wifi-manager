@@ -92,5 +92,5 @@ async def setup_panel(hass, entry):
     if not state["entries"]:
         await async_register_panel(hass, webcomponent_name="matter-wifi-manager",
             frontend_url_path=PATH, sidebar_title="Matter WiFi", sidebar_icon="mdi:wifi-cog",
-            module_url="/matter_wifi_manager/frontend/panel.js?v=0.2.3", require_admin=True)
+            module_url="/matter_wifi_manager/frontend/panel.js?v=0.2.4", require_admin=True)
     state["entries"].add(entry.entry_id)
