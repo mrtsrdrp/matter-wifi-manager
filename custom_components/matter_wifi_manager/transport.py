@@ -3,9 +3,20 @@ from ipaddress import ip_address
 from urllib.parse import urlsplit
 
 
+def server_url(data):
+    """Pin plain localhost WS to IPv4 loopback without changing HA settings."""
+    raw = data["url"]
+    url = urlsplit(raw)
+    if (url.scheme == "ws" and url.hostname == "localhost"
+            and url.username is None and not url.fragment):
+        port = "" if url.port is None else f":{url.port}"
+        return url._replace(netloc="127.0.0.1" + port).geturl()
+    return raw
+
+
 def trusted(data):
     try:
-        url = urlsplit(data["url"])
+        url = urlsplit(server_url(data))
         if not url.hostname or url.username is not None or url.fragment:
             return False
         if url.scheme == "wss":
@@ -57,12 +68,15 @@ def transport_policy(request, data, enabled):
         return True, False
     if enabled is not True:
         return False, False
-    try:
-        url = urlsplit(data["url"])
-        local_ws = (url.scheme == "ws" and url.username is None and not url.fragment
-                    and local_ip(url.hostname))
-        if (protected or local_ws) and (request.secure or direct_local(request)):
-            return True, True
-    except (ValueError, KeyError, TypeError):
-        pass
+    if (protected or local_server(data)) and (request.secure or direct_local(request)):
+        return True, True
     return False, False
+
+
+def local_server(data):
+    try:
+        url = urlsplit(server_url(data))
+        return (url.scheme == "ws" and url.username is None and not url.fragment
+                and local_ip(url.hostname))
+    except (ValueError, KeyError, TypeError):
+        return False

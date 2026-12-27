@@ -22,7 +22,7 @@ dialog{max-width:min(440px,92vw);margin:auto;background:var(--card-background-co
 #reviewText{white-space:pre-wrap;overflow-wrap:anywhere;color:inherit}
 @media(max-width:620px){main{margin:16px auto;padding:0 10px 32px}.row{display:block}section{padding:17px}dl{grid-template-columns:1fr 1fr}.row button{width:100%;margin:5px 0}}
 #reference:not([hidden]){display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;font-size:14px}
-#settings{color:var(--accent);font-weight:550;text-underline-offset:3px;padding:6px 0}
+#settings,#managerSettings{color:var(--accent);font-weight:550;text-underline-offset:3px;padding:6px 0}
 #identity{color:var(--secondary-text-color);overflow-wrap:anywhere}
 .secret{position:relative;font-size:14px;margin:12px 0}
 .secret label{margin:0}
@@ -81,7 +81,10 @@ dialog{max-width:min(440px,92vw);margin:auto;background:var(--card-background-co
 <label>Network name (SSID)<input id="target" form="change" autocomplete="off" required maxlength="32" autocapitalize="off" spellcheck="false"></label>
 </section>
 <section id="credentials" hidden>
-<h2>Change Wi-Fi</h2>
+<div class="title"><h2>Change Wi-Fi</h2>
+<a id="managerSettings" target="_blank" rel="noopener noreferrer">Manager settings ↗</a></div>
+<p id="accessState" role="status"></p>
+<button type="button" id="checkAccess">Recheck settings</button>
 <p id="unavailable" hidden></p>
 <p class="warning" id="lanWarning" hidden>Trusted LAN mode is active. Your Wi-Fi password can travel unencrypted.</p>
 <form id="change" autocomplete="off">
@@ -120,6 +123,7 @@ class MatterWifiManager extends HTMLElement {
     this.attachShadow({mode:'open'}).append(template.content.cloneNode(true));
     const el = this.el = id => this.shadowRoot.getElementById(id);
     const dialog = this.shadowRoot.querySelector('dialog');
+    el('checkAccess').onclick=()=>this.recheckAccess();
     el('scan').onclick=()=>this.survey();
     el('stop').onclick=()=>{this.stopping=true;el('scanStatus').textContent='Stopping after the current scan…';};
     el('clearScan').onclick=()=>this.clearSurvey();
@@ -430,6 +434,45 @@ class MatterWifiManager extends HTMLElement {
     if (!list.length) return 'No Matter Wi-Fi devices found on this system.';
     return this.read();
   }
+  async recheckAccess(){
+    const d=this.info, el=this.el;
+    if(!d || this.busy)return;
+    el('checkAccess').disabled=true;
+    try{
+      const access=await this.api('access');
+      if(d!==this.info)return;
+      Object.assign(d,access);
+      this.showAccess(d);
+    }catch{
+      if(d===this.info){
+        this.clearSecret();
+        el('change').hidden=true;
+        el('accessState').textContent='Could not check settings. Try again.';
+      }
+    }finally{el('checkAccess').disabled=false;}
+  }
+  showAccess(d){
+    const el=this.el, reasons=[];
+    el('managerSettings').href='/config/integrations/integration/matter_wifi_manager'+
+      (d.manager_id?'#config_entry='+encodeURIComponent(d.manager_id):'');
+    el('accessState').textContent='Read-only mode '+(d.read_only?'on':'off')+
+      ' · Trusted LAN mode '+(d.trusted_lan||d.lan?'on':'off');
+    if(d.pending)reasons.push('Recovery pending. Refresh device details after the timer expires.');
+    if(d.manager_id===null)reasons.push('Add this Matter system in Manager settings.');
+    else if(d.read_only)reasons.push('In Manager settings, open the gear, turn off read-only mode and submit. Then recheck settings here.');
+    if(!d.lan && (!d.secure || globalThis.location?.protocol!=='https:')){
+      if(d.browser_ok===false)reasons.push('Open Home Assistant over HTTPS or directly by private IP without a proxy.');
+      if(d.server_ok===false)reasons.push('Check the Matter Server URL. Use WSS, localhost, numeric loopback, a private IP with Trusted LAN mode, or the managed add-on.');
+      if(!d.trusted_lan)reasons.push('For local HTTP or private IP Matter Server WS, enable Trusted LAN mode only on a trusted network.');
+      else if(d.browser_ok!==false && d.server_ok!==false)reasons.push('Connection check failed. Verify HTTPS and proxy settings.');
+    }
+    if(!d.supported)reasons.push('This device or Matter Server does not meet the Wi-Fi change requirements.');
+    el('change').hidden=!!reasons.length;
+    if(reasons.length)this.clearSecret();
+    el('lanWarning').hidden=!d.lan || !!reasons.length;
+    el('unavailable').hidden=!reasons.length;
+    el('unavailable').textContent=reasons.join(' ');
+  }
   async read() {
     this.reset();
     const el=this.el;
@@ -451,20 +494,7 @@ class MatterWifiManager extends HTMLElement {
     el('survey').hidden=!!d.pending || !d.scan_supported;
     el('scanSource').textContent=name+(d.pending?' · Scan paused during recovery.':
       !d.scan_supported?' · Scan unavailable. Enter a network name manually.':'');
-    const reasons=[];
-    if(d.pending)reasons.push('Recovery pending. Refresh after the timer expires.');
-    if(d.read_only)reasons.push('Turn off read-only mode in Matter WiFi Manager settings to enable changes.');
-    el('lanWarning').hidden=!d.lan || !!d.read_only || !d.supported;
-    if(!d.lan){
-      if(globalThis.location?.protocol!=='https:')reasons.push('Open Home Assistant over HTTPS.');
-      else if(d.https===false)reasons.push('Home Assistant received HTTP. Check the trusted proxy settings.');
-      if(d.server_trusted===false)reasons.push('The Matter Server connection requires WSS, numeric loopback WS or the managed add-on.');
-      if(!d.secure)reasons.push('For direct private IP access, check Trusted LAN mode in the integration settings.');
-    }
-    if(!d.supported)reasons.push('This device or Matter Server does not meet the Wi-Fi change requirements.');
-    el('change').hidden=!!reasons.length;
-    el('unavailable').hidden=!reasons.length;
-    el('unavailable').textContent=reasons.join(' ');
+    this.showAccess(d);
     el('seconds').replaceChildren();
     const windows=[90,120,180,240,300].filter(n=>n<=d.limit);
     const preferred=Math.min(d.seconds || 180,windows[windows.length-1]);

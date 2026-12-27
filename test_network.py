@@ -153,3 +153,18 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(policy(request, data, True)[0])
         request.secure = True
         self.assertEqual(policy(request, {"url":"wss://server.example/ws"}, False), (True, False))
+
+    def test_localhost_transport(self):
+        transport = importlib.import_module("sim.transport")
+        request = types.SimpleNamespace(secure=False, headers={}, remote="192.168.1.20",
+            host="192.168.1.7:8123", transport=types.SimpleNamespace(
+                get_extra_info=lambda key: ("192.168.1.20" if key=="peername" else "192.168.1.7", 8123)))
+        data = {"url":"ws://localhost:5580/ws"}
+        self.assertEqual(transport.server_url(data), "ws://127.0.0.1:5580/ws")
+        self.assertEqual(data["url"], "ws://localhost:5580/ws")
+        self.assertEqual(transport.transport_policy(request, data, True), (True, True))
+        self.assertEqual(transport.transport_policy(request, data, False), (False, False))
+        for url in ("ws://localhost.example/ws", "ws://user@localhost/ws", "ws://localhost@example.org/ws"):
+            self.assertFalse(transport.transport_policy(request, {"url":url}, True)[0])
+        tls = {"url":"wss://localhost:5580/ws"}
+        self.assertEqual(transport.server_url(tls), tls["url"])

@@ -11,7 +11,7 @@ from homeassistant.helpers.storage import Store
 
 from . import DOMAIN
 from .history import History, tracked_change
-from .transport import trusted, visible, transport_policy
+from .transport import trusted, visible, transport_policy, direct_local, local_server, server_url
 from .network import Problem, Server, details, inventory, read_label, scan
 
 PATH = "matter-wifi-manager"
@@ -22,12 +22,17 @@ def sources(hass):
             if e.data.get("url") and e.state.value == "loaded"}
 
 
-def options(hass, server_id):
+def manager_entry(hass, server_id):
     active = hass.data[DOMAIN]["entries"]
     for entry in hass.config_entries.async_entries(DOMAIN):
         if entry.entry_id in active and entry.data.get("server") == server_id:
-            return entry.options
-    return {}
+            return entry
+    return None
+
+
+def options(hass, server_id):
+    manager = manager_entry(hass, server_id)
+    return manager.options if manager else {}
 
 
 def preferences(hass, server_id):
@@ -73,7 +78,16 @@ class ManagerView(HomeAssistantView):
             if not entry:
                 raise Problem("Select a loaded Matter system.")
             read_only, seconds = preferences(hass, entry.entry_id)
-            allowed, lan = transport_policy(request, entry.data, options(hass, entry.entry_id).get("trusted_lan"))
+            manager = manager_entry(hass, entry.entry_id)
+            enabled = bool(manager and manager.options.get("trusted_lan") is True)
+            allowed, lan = transport_policy(request, entry.data, enabled)
+            access = dict(manager_id=manager.entry_id if manager else None,
+                          read_only=read_only, trusted_lan=enabled, lan=lan,
+                          secure=allowed and not lan, https=request.secure,
+                          browser_ok=request.secure or direct_local(request),
+                          server_ok=trusted(entry.data) or local_server(entry.data))
+            if op == "access":
+                return self.json(access)
             if op == "change" and (not allowed or (lan and data.get("lan_ack") is not True)):
                 raise Problem("Use HTTPS and a trusted Matter Server connection.")
             if op == "change" and read_only:
@@ -92,7 +106,7 @@ class ManagerView(HomeAssistantView):
                     row = await history.begin(entry, data["node"], request["hass_user"].id, data)
                 try:
                     session = async_get_clientsession(hass)
-                    async with session.ws_connect(entry.data["url"], max_msg_size=33554432) as ws:
+                    async with session.ws_connect(server_url(entry.data), max_msg_size=33554432) as ws:
                         async with asyncio.timeout(10):
                             greeting = await ws.receive_json()
                         server = Server(ws)
@@ -108,9 +122,9 @@ class ManagerView(HomeAssistantView):
                         if op == "details":
                             info = await details(server, node)
                             await history.observe(entry.entry_id, node, info["ssid"], info["status"])
-                            info.update(secure=allowed and not lan, lan=lan, https=request.secure, server_trusted=trusted(entry.data), pending=history.pending(entry.entry_id, node))
+                            info.update(access, pending=history.pending(entry.entry_id, node))
                             info["scan_supported"] = info["scan_supported"] and greeting.get("schema_version") == 11
-                            info.update(read_only=read_only, seconds=seconds)
+                            info["seconds"] = seconds
                             info["fabric"] = await read_label(server, node)
                             info["supported"] = info["supported"] and greeting.get("schema_version") == 11
                             return self.json(info)
@@ -151,5 +165,5 @@ async def setup_panel(hass, entry):
     if not state["entries"]:
         await async_register_panel(hass, webcomponent_name="matter-wifi-manager",
             frontend_url_path=PATH, sidebar_title="Matter WiFi", sidebar_icon="mdi:wifi-cog",
-            module_url="/matter_wifi_manager/frontend/panel.js?v=0.4.3", require_admin=True)
+            module_url="/matter_wifi_manager/frontend/panel.js?v=0.4.4", require_admin=True)
     state["entries"].add(entry.entry_id)
