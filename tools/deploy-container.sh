@@ -28,8 +28,10 @@ if ! mv "$stage/new" "$dest" || ! diff -qr "$work/$component" "$dest"; then
     echo "Installation failed. Previous files restored."
     exit 1
 fi
-rm -rf -- "$stage/previous"
-rmdir "$stage"
 echo "Installed files verified"
+# HA may own bytecode directories. Cleanup must not interrupt activation.
+if ! rm -rf -- "$stage/previous" || ! rmdir "$stage"; then
+    echo "Warning: leftover staging files at $stage. Continuing with restart." >&2
+fi
 docker restart -t 60 "$container"
 docker inspect -f 'Status={{.State.Status}}' "$container"
