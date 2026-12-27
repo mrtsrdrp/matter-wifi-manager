@@ -18,6 +18,14 @@ def sources(hass):
             if e.data.get("url") and e.state.value == "loaded"}
 
 
+def preferences(hass, server_id):
+    active = hass.data[DOMAIN]["entries"]
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        if entry.entry_id in active and entry.data.get("server") == server_id:
+            return entry.options.get("read_only", False), int(entry.options.get("seconds", 180))
+    return True, 180
+
+
 class ManagerView(HomeAssistantView):
     url = "/api/matter_wifi_manager/query"
     name = "api:matter_wifi_manager:query"
@@ -39,6 +47,9 @@ class ManagerView(HomeAssistantView):
             entry = servers.get(data.get("server"))
             if not entry:
                 raise Problem("Select a loaded Matter system.")
+            read_only, seconds = preferences(hass, entry.entry_id)
+            if op == "change" and read_only:
+                raise Problem("Read-only mode blocks Wi-Fi changes for this system.")
             lock = state["lock"]
             if lock.locked():
                 raise Problem("Another operation is running. Please wait.")
@@ -55,6 +66,7 @@ class ManagerView(HomeAssistantView):
                         raise Problem("Select a device.")
                     if op == "details":
                         info = await details(server, node)
+                        info.update(read_only=read_only, seconds=seconds)
                         info["fabric"] = await read_label(server, node)
                         info["supported"] = info["supported"] and greeting.get("schema_version") == 11
                         return self.json(info)
@@ -80,5 +92,5 @@ async def setup_panel(hass, entry):
     if not state["entries"]:
         await async_register_panel(hass, webcomponent_name="matter-wifi-manager",
             frontend_url_path=PATH, sidebar_title="Matter WiFi", sidebar_icon="mdi:wifi-cog",
-            module_url="/matter_wifi_manager/frontend/panel.js?v=0.2.2", require_admin=True)
+            module_url="/matter_wifi_manager/frontend/panel.js?v=0.2.3", require_admin=True)
     state["entries"].add(entry.entry_id)

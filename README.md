@@ -1,6 +1,6 @@
 # Matter WiFi Manager
 
-Version 0.2.2 is a development build. The sidebar panel and migration code have not yet been verified on live hardware. Use an isolated test instance before deploying. The original Configure dialog remains available for a quick read-only check.
+Version 0.2.3 is a development build. The sidebar panel and migration code have not yet been verified on live hardware. Use an isolated test instance before deploying. Use the integration cogwheel to set the default recovery window or enable read-only mode for that system. Open Matter WiFi in the sidebar for devices and live readings. Refresh the panel after changing settings. Systems without a manager entry are read-only.
 
 ## Using the sidebar
 

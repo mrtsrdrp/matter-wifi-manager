@@ -1,4 +1,32 @@
 {
- "config":{"step":{"user":{"title":"Select a Matter Server","data":{"server":"Matter integration"}}},"abort":{"missing":"No Matter integration with a server URL found.","already_configured":"Server already configured."}},
- "options":{"step":{"init":{"title":"Live Wi-Fi check","description":"{report}\n\nA timeout stops the check early. Close and reopen Configure to refresh."}},"abort":{"missing":"Matter integration missing.","failed":"Could not read the Matter Server. Check connectivity and API compatibility."}}
+  "config": {
+    "step": {
+      "user": {
+        "title": "Select a Matter Server",
+        "data": {
+          "server": "Matter integration"
+        }
+      }
+    },
+    "abort": {
+      "missing": "No Matter integration with a server URL found.",
+      "already_configured": "Server already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Matter WiFi settings",
+        "description": "Open **Matter WiFi** in the left sidebar to select a device, check its connection or change networks.\n\n[Open Matter WiFi Manager](/matter-wifi-manager)\n\nThese settings apply to this Matter system. Refresh the panel after saving.",
+        "data": {
+          "read_only": "Read-only mode",
+          "seconds": "Default recovery window"
+        },
+        "data_description": {
+          "read_only": "Allow diagnostics and block new Wi-Fi changes.",
+          "seconds": "The panel limits this default to the time supported by each device."
+        }
+      }
+    }
+  }
 }

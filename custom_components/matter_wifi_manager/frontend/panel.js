@@ -183,11 +183,13 @@ class MatterWifiManager extends HTMLElement {
     }
     el('stamp').textContent='Read at '+new Date().toLocaleTimeString();
     el('live').hidden=el('edit').hidden=false;
-    el('change').hidden=!d.supported;
-    el('unavailable').hidden=d.supported;
-    el('unavailable').textContent='Read-only. Requires Matter Server schema 11, one connected network, supported commands and at least 90 seconds of fail-safe time.';
+    el('change').hidden=!!d.read_only || !d.supported;
+    el('unavailable').hidden=!el('change').hidden;
+    el('unavailable').textContent=d.read_only?'Read-only mode is active. Check Matter WiFi Manager settings for this system.':'Read-only. Requires Matter Server schema 11, one connected network, supported commands and at least 90 seconds of fail-safe time.';
     el('seconds').replaceChildren();
-    for (const n of [90,120,180,240,300].filter(n=>n<=d.limit)) el('seconds').add(new Option(n+' seconds',n,n===180,n===180));
+    const windows=[90,120,180,240,300].filter(n=>n<=d.limit);
+    const preferred=Math.min(d.seconds || 180,windows[windows.length-1]);
+    for (const n of windows) el('seconds').add(new Option(n+' seconds',n,n===preferred,n===preferred));
     el('risk').textContent=d.slots===1?'One network slot. The existing network must be removed before the new one can be added.':'A spare slot is available. The current network stays saved.';
   }
 }

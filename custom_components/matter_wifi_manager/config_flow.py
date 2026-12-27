@@ -1,9 +1,8 @@
-"""On-demand diagnostics through Configure."""
-import aiohttp
+"""Setup and per-system preferences."""
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.core import callback
-from . import DOMAIN, inspect_server
+from . import DOMAIN
 
 
 def servers(hass):
@@ -30,24 +29,17 @@ class ManagerFlow(config_entries.ConfigFlow, domain=DOMAIN):
     @staticmethod
     @callback
     def async_get_options_flow(config_entry):
-        return Diagnostics()
+        return Preferences()
 
 
-class Diagnostics(config_entries.OptionsFlow):
+class Preferences(config_entries.OptionsFlow):
     async def async_step_init(self, user_input=None):
+        options = self.config_entry.options
         if user_input is not None:
-            return self.async_create_entry(title="", data={})
-        source = servers(self.hass).get(self.config_entry.data["server"])
-        if source is None:
-            return self.async_abort(reason="missing")
-        try:
-            rows = await inspect_server(self.hass, source.data["url"])
-        except (aiohttp.ClientError, TimeoutError, ValueError, TypeError, KeyError, AttributeError, OSError):
-            return self.async_abort(reason="failed")
-        lines = []
-        for row in rows:
-            name = row["ssid"] or ""
-            escaped = "".join(c if c.isalnum() or c in " _-" else f"U+{ord(c):04X}" for c in name)
-            lines.append(f"Node {row['node']} — {row['status']} {escaped}")
-        return self.async_show_form(step_id="init", data_schema=vol.Schema({}),
-            description_placeholders={"report": "\n\n".join(lines) or "No supported Wi-Fi nodes found."})
+            return self.async_create_entry(title="", data={**options, **user_input})
+        return self.async_show_form(step_id="init", data_schema=vol.Schema({
+            vol.Required("read_only", default=options.get("read_only", False)): bool,
+            vol.Required("seconds", default=str(options.get("seconds", 180))): vol.In({
+                str(n): f"{n} s" for n in (90, 120, 180, 240, 300)
+            }),
+        }))
