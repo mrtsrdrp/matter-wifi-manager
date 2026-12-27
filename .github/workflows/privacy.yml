@@ -27,7 +27,19 @@ jobs:
                   if name.lower() not in (b'mrtsrdrp', b'github', b'github-actions[bot]', b'chatgpt', b'openai', b'codex'):
                       names.append(sha[:8].decode())
                   if not re.fullmatch(rb'(?:[0-9]+\+)?(?:mrtsrdrp|github-actions\[bot\])@users\.noreply\.github\.com|noreply@github\.com',email.lower()):
-                      emails.append(sha[:8].decode())
+                      category = 'other mailbox'
+                      local, _, domain = email.lower().partition(b'@')
+                      if domain in (b'users.noreply.github.com', b'noreply.github.com'):
+                          category = 'GitHub masked'
+                      elif domain in (b'openai.com', b'chatgpt.com') and local in (b'codex', b'chatgpt', b'noreply', b'openai'):
+                          category = 'service account'
+                      elif domain in (b'gmail.com', b'outlook.com', b'hotmail.com', b'icloud.com', b'yahoo.com', b'proton.me'):
+                          category = 'personal mail provider'
+                      elif not domain or domain.endswith((b'.invalid',b'.example')):
+                          category = 'non-routable'
+                      emails.append((category,sha[:8].decode()))
               print(role, 'names for review', len(names), *names)
-              print(role, 'emails for review', len(emails), *emails)
+              for category in sorted(set(k for k,_ in emails)):
+                  ids = [sha for k,sha in emails if k == category]
+                  print(role, category, len(ids), *ids)
           PY
